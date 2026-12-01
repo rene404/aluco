@@ -19,6 +19,7 @@ from aluco.devices import set_trust
 from aluco.model import Device, IncidentStatus, TrustLevel
 from aluco.store import Store
 from aluco.web import WebConfig, create_app
+from aluco.web.app import MAX_REPORT_BYTES
 from tests.conftest import MAC_A, MAC_B, T0
 
 REPORT: dict[str, Any] = {
@@ -173,7 +174,7 @@ def test_api_rejects_bad_and_huge_reports(api: tuple[TestClient, str, Path]) -> 
     client, token, _ = api
     auth = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
     assert client.post("/api/agent/report", content=b"kein json", headers=auth).status_code == 400
-    huge = b'{"system": [{"x": "' + b"a" * (1024 * 1024) + b'"}]}'
+    huge = b'{"system": [{"x": "' + b"a" * MAX_REPORT_BYTES + b'"}]}'
     assert client.post("/api/agent/report", content=huge, headers=auth).status_code == 413
 
 
@@ -383,6 +384,7 @@ def test_migration_v8_marks_kinds_with_items_as_learned(tmp_path: Path) -> None:
     s.save_device(Device(mac=MAC_A, first_seen=T0, last_seen=T0, name="Laptop"))
     s.add_agent(MAC_A, hash_token("x" * 30), T0)
     process_report(s, MAC_A, report(autostart=[]), now=T0)
+    s._db.execute("ALTER TABLE agents DROP COLUMN counters")  # v9
     s._db.execute("ALTER TABLE agents DROP COLUMN learned")
     s._db.execute("PRAGMA user_version = 7")
     s.close()

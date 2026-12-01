@@ -50,6 +50,11 @@ RULE_TEXT = {
     "agent_autostart": "Auf einem privaten Laptop startet ein neues Programm automatisch.",
     "agent_login": "Auf einem privaten Laptop gab es eine neue Fern-Anmeldung.",
     "agent_posture": "Auf einem privaten Laptop ist eine Sicherheitsgrundlage ausgeschaltet.",
+    "agent_upload": (
+        "Auf einem privaten Laptop hat ein Programm innerhalb einer Stunde mehr Daten "
+        "hochgeladen als die eingestellte Grenze. Das kann ein Datenabfluss sein, ist aber oft "
+        "harmlos (Cloud-Sicherung, Videoanruf, Datei-Upload)."
+    ),
     "new_domain": (
         "Ein IoT-Gerät (z. B. Fernseher, Steckdose) hat nach abgeschlossener Lernphase eine "
         "Domain angefragt, die es noch nie angefragt hat."
@@ -65,6 +70,7 @@ RULE_NAME = {
     "agent_autostart": "Laptop: neuer Autostart",
     "agent_login": "Laptop: Fern-Anmeldung",
     "agent_posture": "Laptop: Sicherheitsgrundlage aus",
+    "agent_upload": "Laptop: viel Upload",
 }
 STATUS_TEXT = {
     "new": "neu",
@@ -255,6 +261,10 @@ def build_context(
         ctx["fern_anmeldung"] = details.get("remote") == "true"
     elif incident.rule == "agent_posture":
         ctx["sicherheitsgrundlage_aus"] = details.get("name")
+    elif incident.rule == "agent_upload":
+        ctx["programm"] = details.get("program")
+        ctx["upload_mb_pro_stunde"] = details.get("upload_mb")
+        ctx["grenze_mb"] = details.get("limit_mb")
     elif incident.rule == "bad_domain":
         ctx["domain_auf_liste"] = details.get("domain")
         ctx["liste"] = details.get("list")

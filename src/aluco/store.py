@@ -8,6 +8,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 from aluco.ai import Assessment
 from aluco.model import (
@@ -22,7 +23,7 @@ from aluco.model import (
     TrustLevel,
 )
 
-SCHEMA_VERSION = 8
+SCHEMA_VERSION = 9
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS devices (
@@ -209,9 +210,37 @@ UPDATE agents SET learned = COALESCE((
 ), '{}');
 """
 
+# v9: Laptop-Agent – ausgehende Verbindungen und Datenmenge pro Programm (#75). Verbindungen
+# zusammengefasst (Programm, Ziel, Port), Bytes stundenweise; dazu der letzte Zählerstand je
+# Prozess (nettop zählt seit Prozessstart), um die Menge zwischen zwei Berichten zu berechnen.
+_SCHEMA_V9 = """
+ALTER TABLE agents ADD COLUMN counters TEXT NOT NULL DEFAULT '{}';
+CREATE TABLE IF NOT EXISTS agent_connections (
+    device_mac  TEXT NOT NULL REFERENCES devices(mac) ON DELETE CASCADE,
+    program     TEXT NOT NULL,
+    remote      TEXT NOT NULL,
+    port        INTEGER NOT NULL,
+    protocol    TEXT NOT NULL,
+    first_seen  TEXT NOT NULL,
+    last_seen   TEXT NOT NULL,
+    seen        INTEGER NOT NULL DEFAULT 1,
+    PRIMARY KEY (device_mac, program, remote, port, protocol)
+);
+CREATE INDEX IF NOT EXISTS agent_connections_last ON agent_connections(last_seen);
+CREATE TABLE IF NOT EXISTS agent_traffic (
+    device_mac  TEXT NOT NULL REFERENCES devices(mac) ON DELETE CASCADE,
+    hour        TEXT NOT NULL,
+    program     TEXT NOT NULL,
+    bytes_in    INTEGER NOT NULL DEFAULT 0,
+    bytes_out   INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (device_mac, hour, program)
+);
+CREATE INDEX IF NOT EXISTS agent_traffic_hour ON agent_traffic(hour);
+"""
+
 _MIGRATIONS = {
     1: _SCHEMA, 2: _SCHEMA_V2, 3: _SCHEMA_V3, 4: _SCHEMA_V4, 5: _SCHEMA_V5, 6: _SCHEMA_V6,
-    7: _SCHEMA_V7, 8: _SCHEMA_V8,
+    7: _SCHEMA_V7, 8: _SCHEMA_V8, 9: _SCHEMA_V9,
 }  # fmt: skip
 
 
@@ -674,6 +703,104 @@ class Store:
     def delete_agent(self, mac: str) -> int:
         n = self._db.execute("DELETE FROM agents WHERE device_mac = ?", (mac,)).rowcount
         self._db.execute("DELETE FROM host_items WHERE device_mac = ?", (mac,))
+        self.delete_agent_traffic(mac)
+        return n
+
+    # --- Laptop-Agent: Datenverkehr (#75) -------------------------------------------
+
+    def agent_counters(self, mac: str) -> dict[str, Any]:
+        """Letzter nettop-Stand: ``{"at": ISO-Zeit, "procs": {"name.pid": [ein, aus]}}``."""
+        row = self._db.execute(
+            "SELECT counters FROM agents WHERE device_mac = ?", (mac,)
+        ).fetchone()
+        return json.loads(row["counters"]) if row else {}
+
+    def set_agent_counters(self, mac: str, counters: dict[str, Any]) -> None:
+        self._db.execute(
+            "UPDATE agents SET counters = ? WHERE device_mac = ?",
+            (json.dumps(counters, sort_keys=True, ensure_ascii=False), mac),
+        )
+
+    def record_connection(
+        self, mac: str, program: str, remote: str, port: int, protocol: str, at: datetime
+    ) -> bool:
+        """Verbindung vermerken. True, wenn das Ziel für dieses Programm neu ist."""
+        cur = self._db.execute(
+            "INSERT INTO agent_connections "
+            "(device_mac, program, remote, port, protocol, first_seen, last_seen) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?) "
+            "ON CONFLICT(device_mac, program, remote, port, protocol) DO NOTHING",
+            (mac, program, remote, port, protocol, _ts(at), _ts(at)),
+        )
+        if cur.rowcount == 1:
+            return True
+        self._db.execute(
+            "UPDATE agent_connections SET last_seen = ?, seen = seen + 1 "
+            "WHERE device_mac = ? AND program = ? AND remote = ? AND port = ? AND protocol = ?",
+            (_ts(at), mac, program, remote, port, protocol),
+        )
+        return False
+
+    def connections(self, mac: str, since: datetime, limit: int = 200) -> list[dict[str, object]]:
+        """Verbindungen, zuletzt gesehen seit ``since`` – neueste Ziele zuerst."""
+        rows = self._db.execute(
+            "SELECT * FROM agent_connections WHERE device_mac = ? AND last_seen >= ? "
+            "ORDER BY first_seen DESC, program, remote LIMIT ?",
+            (mac, _ts(since), limit),
+        ).fetchall()
+        return [
+            {
+                "program": r["program"],
+                "remote": r["remote"],
+                "port": r["port"],
+                "protocol": r["protocol"],
+                "first_seen": _dt(r["first_seen"]),
+                "last_seen": _dt(r["last_seen"]),
+                "seen": r["seen"],
+            }
+            for r in rows
+        ]
+
+    def add_traffic(
+        self, mac: str, at: datetime, program: str, bytes_in: int, bytes_out: int
+    ) -> tuple[int, int]:
+        """Bytes zur Stunde addieren; liefert die Summe (ein, aus) dieser Stunde."""
+        hour = hour_key(at)
+        self._db.execute(
+            "INSERT INTO agent_traffic (device_mac, hour, program, bytes_in, bytes_out) "
+            "VALUES (?, ?, ?, ?, ?) ON CONFLICT(device_mac, hour, program) DO UPDATE SET "
+            "bytes_in = bytes_in + excluded.bytes_in, bytes_out = bytes_out + excluded.bytes_out",
+            (mac, hour, program, bytes_in, bytes_out),
+        )
+        row = self._db.execute(
+            "SELECT bytes_in, bytes_out FROM agent_traffic "
+            "WHERE device_mac = ? AND hour = ? AND program = ?",
+            (mac, hour, program),
+        ).fetchone()
+        return int(row["bytes_in"]), int(row["bytes_out"])
+
+    def top_traffic(self, mac: str, since: datetime, limit: int = 15) -> list[tuple[str, int, int]]:
+        """(Programm, Bytes ein, Bytes aus) seit ``since``, nach Gesamtmenge sortiert."""
+        rows = self._db.execute(
+            "SELECT program, SUM(bytes_in) AS i, SUM(bytes_out) AS o FROM agent_traffic "
+            "WHERE device_mac = ? AND hour >= ? GROUP BY program "
+            "ORDER BY i + o DESC, program LIMIT ?",
+            (mac, hour_key(since), limit),
+        ).fetchall()
+        return [(r["program"], int(r["i"]), int(r["o"])) for r in rows]
+
+    def delete_agent_traffic(self, mac: str) -> None:
+        self._db.execute("DELETE FROM agent_connections WHERE device_mac = ?", (mac,))
+        self._db.execute("DELETE FROM agent_traffic WHERE device_mac = ?", (mac,))
+        self._db.execute("UPDATE agents SET counters = '{}' WHERE device_mac = ?", (mac,))
+
+    def purge_agent_traffic(self, older_than: datetime) -> int:
+        n = self._db.execute(
+            "DELETE FROM agent_connections WHERE last_seen < ?", (_ts(older_than),)
+        ).rowcount
+        n += self._db.execute(
+            "DELETE FROM agent_traffic WHERE hour < ?", (hour_key(older_than),)
+        ).rowcount
         return n
 
     def upsert_host_item(

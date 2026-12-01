@@ -86,6 +86,11 @@ RULE_TEXT_EN = {
     "agent_autostart": "On a private laptop, a new program starts automatically.",
     "agent_login": "On a private laptop, there was a new remote login.",
     "agent_posture": "On a private laptop, a basic security setting is turned off.",
+    "agent_upload": (
+        "On a private laptop, a program uploaded more data within one hour than the configured "
+        "limit. This can be data exfiltration, but is often harmless (cloud backup, video call, "
+        "file upload)."
+    ),
     "new_domain": (
         "An IoT device (e.g. TV, smart plug) queried a domain it has never queried before, "
         "after its learning phase was completed."
@@ -109,6 +114,8 @@ CONTEXT_KEYS_EN = {
     "autostart_label": "autostart_label",
     "fern_anmeldung": "remote_login",
     "sicherheitsgrundlage_aus": "security_setting_off",
+    "upload_mb_pro_stunde": "upload_mb_per_hour",
+    "grenze_mb": "limit_mb",
     "domain_auf_liste": "domain_on_list",
     "liste": "list",
     "von_adguard_blockiert": "blocked_by_adguard",

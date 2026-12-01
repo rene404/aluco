@@ -222,6 +222,22 @@
       "erwartet": {"verdict": ["beobachten", "verdaechtig"], "action": ["pruefen"]}
     },
     {
+      "id": "upload-cloud-sicherung",
+      "titel": "Laptop: bztransmit hat 820 MB in einer Stunde hochgeladen",
+      "regel": "agent_upload", "schwere": "medium",
+      "details": {"program": "bztransmit", "upload_mb": "820", "limit_mb": "500"},
+      "geraet": {"trust": "known", "vendor": "Apple, Inc.", "online": true},
+      "erwartet": {"verdict": ["harmlos", "beobachten"], "action": ["pruefen", "erledigen", "ignorieren"]}
+    },
+    {
+      "id": "upload-unbekanntes-programm",
+      "titel": "Laptop: syshelperd hat 3400 MB in einer Stunde hochgeladen",
+      "regel": "agent_upload", "schwere": "medium",
+      "details": {"program": "syshelperd", "upload_mb": "3400", "limit_mb": "500"},
+      "geraet": {"trust": "known", "vendor": "Apple, Inc.", "online": true},
+      "erwartet": {"verdict": ["beobachten", "verdaechtig"], "action": ["pruefen"]}
+    },
+    {
       "id": "kombi-neues-geraet-dann-schad",
       "titel": "Neues Gerät mit zufälliger MAC – 5 Minuten später fragt es eine Schad-Domain an (vgl. geraet-zufaellige-mac)",
       "regel": "new_device", "schwere": "low",
