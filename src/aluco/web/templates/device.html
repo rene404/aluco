@@ -66,6 +66,44 @@
       <ul class="plain">{% for h in host_logins %}<li><span class="mono ellipsis">{{ h.key }}</span><span class="muted small">{{ _('Fern-Anmeldung') if h.data.remote == 'true' else _('lokal') }} · {{ rel(h.last_seen) }}</span></li>{% endfor %}</ul>
       {% endif %}
     </section>
+    {% if traffic_enabled or traffic or connections %}
+    <section class="card" aria-labelledby="traffic">
+      <div class="card-head">
+        <h2 id="traffic">{{ _("Datenverkehr") }} · {{ _("24 Stunden") }}</h2>
+        {% if not traffic_enabled %}<span class="muted small">{{ _("ausgeschaltet (ALUCO_AGENT_TRAFFIC)") }}</span>{% endif %}
+      </div>
+      <h3>{{ _("Programme nach Datenmenge") }}</h3>
+      {% if traffic %}
+      <div class="scroll">
+        <table class="table">
+          <thead><tr><th>{{ _("Programm") }}</th><th class="num">{{ _("empfangen") }}</th><th class="num">{{ _("gesendet") }}</th></tr></thead>
+          <tbody>
+            {% for program, b_in, b_out in traffic %}
+            <tr><td class="mono">{{ program }}</td><td class="num">{{ fmt_bytes(b_in) }}</td><td class="num">{{ fmt_bytes(b_out) }}</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% else %}<p class="muted small">{{ _("Noch keine Daten – die Menge ergibt sich ab dem zweiten Bericht.") }}</p>{% endif %}
+      <h3>{{ _("Verbindungen") }}</h3>
+      {% if connections %}
+      <div class="scroll">
+        <table class="table">
+          <thead><tr><th>{{ _("Programm") }}</th><th>{{ _("Ziel") }}</th><th>{{ _("Zuerst gesehen") }}</th></tr></thead>
+          <tbody>
+            {% for c in connections %}
+            <tr>
+              <td class="mono">{{ c.program }}</td>
+              <td class="mono">{{ c.remote }}:{{ c.port }}/{{ c.protocol }}{% if c.first_seen >= day_ago %} <span class="pill new">{{ _("neu") }}</span>{% endif %}</td>
+              <td title="{{ c.first_seen | local }}">{{ rel(c.first_seen) }}</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% else %}<p class="muted small">{{ _("Keine ausgehenden Verbindungen gesehen.") }}</p>{% endif %}
+    </section>
+    {% endif %}
     {% endif %}
     {% if d.is_company %}
     <section class="card">

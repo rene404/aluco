@@ -2,6 +2,18 @@
 
 Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions follow [SemVer](https://semver.org/).
 
+## [Unreleased]
+
+**Database schema v9** (migrated automatically).
+
+### Added
+- **Laptop agent – outgoing connections and data volume per program** (#75, opt-in with `ALUCO_AGENT_TRAFFIC=true`): which program talks to which address and port, and how much it receives and sends per hour. The device detail shows a new **Traffic** section (top programs and connections of the last 24 hours, new destinations marked). Works away from home too, as long as the agent reaches Aluco.
+- **New incident "Laptop: large upload"** when a program sends more than `ALUCO_AGENT_UPLOAD_MB` (default 500) within one hour; allow list `ALUCO_AGENT_UPLOAD_ALLOW`. Included in the AI pre-assessment and the example set.
+
+### Upgrade notes
+- Update the agent on each Mac (`sudo agent/install.sh …`) to send the new data; older agents keep working.
+- Agent reports may now be up to 2 MB.
+
 ## [0.6.0] – 2026-11-28
 
 Fixes for the v0.5.2 fixes, from a second code review. **Database schema v8** (migrated automatically).

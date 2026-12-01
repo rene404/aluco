@@ -13,6 +13,7 @@ DEFAULT_DB_PATH = Path("data/aluco/aluco.db")
 DEFAULT_INTERVAL_SECONDS = 300
 DEFAULT_RETENTION_DAYS = 30
 DEFAULT_AGENT_LEARN_HOURS = 24
+DEFAULT_AGENT_UPLOAD_MB = 500
 
 
 class ConfigError(ValueError):
@@ -88,15 +89,26 @@ def _allow_entry(item: str) -> str:
 
 @dataclass(frozen=True, slots=True)
 class AgentSettings:
-    """Laptop-Agent (#57): weniger Fehlalarme bei offenen Ports."""
+    """Laptop-Agent: weniger Fehlalarme bei offenen Ports (#57), Datenverkehr (#75)."""
 
     # so lange nach dem ersten Bericht werden neue Ports nur gelernt
     learn_hours: int = DEFAULT_AGENT_LEARN_HOURS
     # Programme ("firefox") oder Einträge ("5000/tcp ControlCenter"), die nie gemeldet werden
     port_allow: frozenset[str] = frozenset()
+    # #75: ausgehende Verbindungen und Datenmenge pro Programm speichern (standardmäßig aus)
+    traffic: bool = False
+    # so viele MB Upload eines Programms in einer Stunde werden ein Vorfall
+    upload_mb: int = DEFAULT_AGENT_UPLOAD_MB
+    # Programme, deren Upload nie gemeldet wird
+    upload_allow: frozenset[str] = frozenset()
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "port_allow", frozenset(map(_allow_entry, self.port_allow)))
+        object.__setattr__(
+            self,
+            "upload_allow",
+            frozenset(" ".join(i.split()).casefold() for i in self.upload_allow),
+        )
 
 
 def agent_settings_from_env(env: Mapping[str, str] | None = None) -> AgentSettings:
@@ -111,7 +123,24 @@ def agent_settings_from_env(env: Mapping[str, str] | None = None) -> AgentSettin
     allow = frozenset(
         item for item in (e.get("ALUCO_AGENT_PORT_ALLOW", "") or "").split(",") if item.strip()
     )
-    return AgentSettings(learn_hours=hours, port_allow=allow)
+    raw = (e.get("ALUCO_AGENT_UPLOAD_MB", "") or "").strip()
+    try:
+        upload_mb = int(raw) if raw else DEFAULT_AGENT_UPLOAD_MB
+    except ValueError as exc:
+        raise ConfigError("ALUCO_AGENT_UPLOAD_MB muss eine Zahl sein") from exc
+    if not 1 <= upload_mb <= 1_000_000:
+        raise ConfigError("ALUCO_AGENT_UPLOAD_MB muss zwischen 1 und 1000000 liegen")
+    upload_allow = frozenset(
+        item for item in (e.get("ALUCO_AGENT_UPLOAD_ALLOW", "") or "").split(",") if item.strip()
+    )
+    traffic = (e.get("ALUCO_AGENT_TRAFFIC", "") or "").strip().lower() in {"1", "true", "yes"}
+    return AgentSettings(
+        learn_hours=hours,
+        port_allow=allow,
+        traffic=traffic,
+        upload_mb=upload_mb,
+        upload_allow=upload_allow,
+    )
 
 
 def firewall_settings_from_env(env: Mapping[str, str] | None = None) -> FirewallSettings:

@@ -39,9 +39,14 @@ from aluco.model import (
 
 AGENT_SECTIONS = (
     "system", "os", "listening_ports", "autostart", "logged_in_users",
-    "firewall", "filevault", "gatekeeper", "sip",
+    "firewall", "filevault", "gatekeeper", "sip", "connections", "traffic",
 )  # fmt: skip
 MAX_ROWS = 500  # pro Abschnitt
+# Verbindungen und Datenmenge (#75): ein Browser hat schnell Hunderte offene Verbindungen.
+MAX_ROWS_SECTION = {"connections": 2000, "traffic": 2000}
+MB = 1024 * 1024
+# Längere Lücke zwischen zwei Berichten → Zählerstand nur als neuer Ausgangspunkt
+MAX_TRAFFIC_GAP = timedelta(minutes=30)
 MAX_VALUE = 500  # Zeichen pro Wert
 PROTOCOLS = {"6": "tcp", "17": "udp"}
 DYNAMIC_PORTS = 49152  # IANA: ab hier vergibt das System Ports zufällig
@@ -83,8 +88,9 @@ def validate_report(raw: Any) -> dict[str, list[dict[str, str]]]:
         rows = raw.get(section, [])
         if not isinstance(rows, list):
             raise AgentError(f"Abschnitt {section} muss eine Liste sein")
-        if len(rows) > MAX_ROWS:
-            raise AgentError(f"Abschnitt {section}: mehr als {MAX_ROWS} Zeilen")
+        limit = MAX_ROWS_SECTION.get(section, MAX_ROWS)
+        if len(rows) > limit:
+            raise AgentError(f"Abschnitt {section}: mehr als {limit} Zeilen")
         clean_rows = []
         for row in rows:
             if not isinstance(row, dict):
@@ -188,6 +194,65 @@ def posture(report: dict[str, list[dict[str, str]]]) -> dict[str, bool | None]:
     }
 
 
+def _skip_remote(address: str) -> bool:
+    """Ziele ohne Aussagekraft: Loopback, link-lokal, Multicast, unbestimmt."""
+    try:
+        ip = ipaddress.ip_address(address.split("%")[0])
+    except ValueError:
+        return True
+    return ip.is_loopback or ip.is_link_local or ip.is_multicast or ip.is_unspecified
+
+
+def connections(report: dict[str, list[dict[str, str]]]) -> set[tuple[str, str, int, str]]:
+    """(Programm, Ziel-IP, Port, Protokoll) der bestehenden ausgehenden Verbindungen."""
+    out = set()
+    for r in report["connections"]:
+        port = r.get("remote_port", "")
+        remote = r.get("remote_address", "")
+        if not port.isdigit() or port == "0" or _skip_remote(remote):
+            continue
+        proto = PROTOCOLS.get(r.get("protocol", ""), r.get("protocol", "?"))
+        program = r.get("name") or "unbekannt"
+        out.add((program, str(ipaddress.ip_address(remote.split("%")[0])), int(port), proto))
+    return out
+
+
+def traffic(report: dict[str, list[dict[str, str]]]) -> dict[str, tuple[str, int, int]]:
+    """nettop-Zähler je Prozess: ``"name.pid"`` → (Programm, Bytes ein, Bytes aus).
+
+    Die Zähler laufen seit Prozessstart; die Menge zwischen zwei Berichten ergibt sich aus der
+    Differenz (siehe :func:`traffic_delta`)."""
+    out = {}
+    for r in report["traffic"]:
+        program, pid = r.get("name", ""), r.get("pid", "")
+        b_in, b_out = r.get("bytes_in", ""), r.get("bytes_out", "")
+        if not program or not pid.isdigit() or not b_in.isdigit() or not b_out.isdigit():
+            continue
+        out[f"{program}.{pid}"] = (program, int(b_in), int(b_out))
+    return out
+
+
+def traffic_delta(
+    current: dict[str, tuple[str, int, int]], previous: dict[str, list[int]]
+) -> dict[str, tuple[int, int]]:
+    """Bytes (ein, aus) pro Programm seit dem letzten Bericht.
+
+    Prozess schon bekannt → Differenz; neuer Prozess (oder Zähler kleiner, z. B. PID nach
+    Neustart wiederverwendet) → alles seit Prozessstart, denn er lief erst seit dem letzten
+    Bericht."""
+    out: dict[str, tuple[int, int]] = {}
+    for key, (program, b_in, b_out) in current.items():
+        before = previous.get(key)
+        if before is not None and b_in >= before[0] and b_out >= before[1]:
+            d_in, d_out = b_in - before[0], b_out - before[1]
+        else:
+            d_in, d_out = b_in, b_out
+        if d_in or d_out:
+            total = out.get(program, (0, 0))
+            out[program] = (total[0] + d_in, total[1] + d_out)
+    return out
+
+
 @dataclass
 class ReportResult:
     device: Device
@@ -266,6 +331,9 @@ def process_report(
                 )
                 _ingest(store, service, finding, now, result)
 
+        if settings.traffic:
+            _process_traffic(store, service, device, report, learned, settings, now, result)
+
         result.posture = state
         for check, on in state.items():
             name, severity, text = POSTURE_CHECKS[check]
@@ -292,6 +360,65 @@ def process_report(
         # eines neuen IP-Inhabers zu (DHCP).
         store.save_device(replace(device, online=True))
     return result
+
+
+def _process_traffic(
+    store: Any,
+    service: IncidentService,
+    device: Device,
+    report: dict[str, list[dict[str, str]]],
+    learned: dict[str, datetime],
+    settings: AgentSettings,
+    now: datetime,
+    result: ReportResult,
+) -> None:
+    """Verbindungen und Datenmenge übernehmen (#75); viel Upload eines Programms → Vorfall."""
+    mac = device.mac
+    for program, remote, port, proto in connections(report):
+        store.record_connection(mac, program, remote, port, proto, now)
+
+    current = traffic(report)
+    if not current:
+        return  # nettop fehlt oder Bericht ohne Zähler – Stand nicht verwerfen
+    saved = store.agent_counters(mac)
+    store.set_agent_counters(
+        mac,
+        {"at": now.isoformat(), "procs": {k: [v[1], v[2]] for k, v in current.items()}},
+    )
+    try:
+        previous_at = datetime.fromisoformat(str(saved.get("at")))
+    except ValueError:
+        previous_at = None
+    learned.setdefault("traffic", now)  # Beginn der Lernphase für Upload-Vorfälle
+    if previous_at is None or not timedelta(0) < now - previous_at <= MAX_TRAFFIC_GAP:
+        # Kein (frischer) Vergleichsstand – nach Pause, Neustart des Schalters oder Ausfall
+        # würde sonst die Menge vieler Stunden einer einzigen zugeschlagen (Fehlalarm).
+        return
+    alert = now >= learned["traffic"] + timedelta(hours=settings.learn_hours)
+    limit = settings.upload_mb * MB
+    for program, (d_in, d_out) in traffic_delta(current, saved.get("procs", {})).items():
+        _total_in, total_out = store.add_traffic(mac, now, program, d_in, d_out)
+        # nur beim Überschreiten melden, nicht bei jedem weiteren Bericht derselben Stunde
+        if not alert or not total_out - d_out <= limit < total_out:
+            continue
+        if " ".join(program.split()).casefold() in settings.upload_allow:
+            continue
+        mb = round(total_out / MB)
+        result.new_items.append(f"{_('Viel Upload')}: {program}")
+        finding = Finding(
+            rule="agent_upload",
+            severity=Severity.MEDIUM,
+            title=_(
+                "{label}: {program} hat {mb} MB in einer Stunde hochgeladen",
+                label=device.label,
+                program=program,
+                mb=mb,
+            ),
+            device_mac=mac,
+            key=program,
+            details={"program": program, "upload_mb": str(mb), "limit_mb": str(settings.upload_mb)},
+        )
+        _ingest(store, service, finding, now, result)
 
 
 def _ingest(

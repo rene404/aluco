@@ -120,6 +120,7 @@ EN: dict[str, str] = {
     "Laptop: neuer offener Port": "Laptop: new open port",
     "Laptop: neuer Autostart": "Laptop: new autostart",
     "Laptop: Fern-Anmeldung": "Laptop: remote login",
+    "Laptop: viel Upload": "Laptop: large upload",
     "Laptop: Sicherheitsgrundlage aus": "Laptop: security setting off",
     # --- Übersicht ----------------------------------------------------------------------
     "Lagebild": "Status",
@@ -260,6 +261,16 @@ EN: dict[str, str] = {
         "Remote logins (e.g. SSH) are rare on private laptops"
     ),
     "Eine Sicherheitsgrundlage ist ausgeschaltet.": "A basic security setting is turned off.",
+    "{program} hat in einer Stunde {mb} MB hochgeladen (Grenze {limit} MB)": (
+        "{program} uploaded {mb} MB within one hour (limit {limit} MB)"
+    ),
+    "Oft harmlos (Cloud-Sicherung, Videoanruf, Datei-Upload). Kennst du das Programm, Vorfall ignorieren – dann wird es nicht mehr gemeldet.": (
+        "Often harmless (cloud backup, video call, file upload). If you know the program, ignore the incident – it will not be reported again."
+    ),
+    "Viel Upload": "Large upload",
+    "{label}: {program} hat {mb} MB in einer Stunde hochgeladen": (
+        "{label}: {program} uploaded {mb} MB within one hour"
+    ),
     "Wird automatisch erledigt, sobald der Agent sie wieder als an meldet": (
         "Resolved automatically as soon as the agent reports it back on"
     ),
@@ -315,6 +326,17 @@ EN: dict[str, str] = {
     "Systemintegritätsschutz": "System Integrity Protection",
     "Offene Ports": "Open ports",
     "Keine nach außen offenen Ports.": "No ports open to the outside.",
+    "Datenverkehr": "Traffic",
+    "24 Stunden": "24 hours",
+    "ausgeschaltet (ALUCO_AGENT_TRAFFIC)": "turned off (ALUCO_AGENT_TRAFFIC)",
+    "Programme nach Datenmenge": "Programs by data volume",
+    "Programm": "Program",
+    "empfangen": "received",
+    "gesendet": "sent",
+    "Noch keine Daten – die Menge ergibt sich ab dem zweiten Bericht.": "No data yet – the volume is known from the second report on.",
+    "Verbindungen": "Connections",
+    "Ziel": "Destination",
+    "Keine ausgehenden Verbindungen gesehen.": "No outgoing connections seen.",
     "Autostart": "Autostart",
     "Keine Autostart-Einträge außerhalb von macOS.": "No autostart entries outside of macOS.",
     "Anmeldungen": "Logins",
