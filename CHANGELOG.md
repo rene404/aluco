@@ -15,6 +15,9 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versio
 ### Changed
 - **CI on arm64** (#77): the image build and the full integration test now also run natively on arm64 (Raspberry Pi 5). A new check `scripts/check-platforms.sh` fails if a pinned image (Dockerfile, Compose) has no amd64 or arm64 variant – e.g. after a dependency update.
 
+### Fixed
+- **NetAlertX did not start on a Linux server with current Docker** (runc 1.2 or newer): the container set `net.ipv4.conf.all.arp_*` sysctls, which are rejected in the host network. Removed – they would have changed the whole server's settings anyway. Found by the new install test (#78).
+
 ### Upgrade notes
 - Update the agent on each Mac (`sudo agent/install.sh …`) to send the new data; older agents keep working.
 - Agent reports may now be up to 2 MB.
