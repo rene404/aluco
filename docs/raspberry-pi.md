@@ -68,6 +68,8 @@ The script:
 5. builds and starts Aluco and the dashboard (a few minutes on the Pi),
 6. makes sure Docker starts at boot (the containers restart on their own).
 
+It also writes the NetAlertX API token into NetAlertX's `app.conf`. Without that, NetAlertX creates a new token at every start, and Aluco loses access after a reboot or update. Running the script again on an existing installation fixes this.
+
 It can be run again at any time, e.g. after an interrupted setup. With `--https` it also sets up Caddy with a local certificate authority – then install the root certificate on your devices as described in [https.md](https.md).
 
 Without prompts (e.g. for automation): set `ALUCO_ADGUARD_PASSWORD` and `ALUCO_DASHBOARD_PASSWORD`, optionally `ALUCO_LANGUAGE` (`de`/`en`).
@@ -90,6 +92,19 @@ Rollback: set the router's DNS back to automatic – everything works as before,
 - Backups: [operations.md](operations.md) – the Pi's SSD is a single copy.
 - Updates: `scripts/update.sh`.
 - Laptop agent: [laptop-agent.md](laptop-agent.md).
+
+## Moving from a test installation (e.g. the Mac)
+
+**Start fresh on the Pi** instead of restoring a backup from a test machine:
+
+- Aluco learns silently only while it knows no devices. With the test database, the first run on the Pi would not be a learning run – every real device in the home network would become a "new device" incident.
+- A test machine does not see the real home network (NetAlertX in Docker Desktop cannot scan the LAN), so there is little worth keeping.
+
+Take over by hand from the old `.env`: AI settings (`ALUCO_AI_*`, API key), `NTFY_URL`/`NTFY_TOKEN`, allow lists (`ALUCO_AGENT_PORT_ALLOW`, `ALUCO_AGENT_UPLOAD_ALLOW`, `ALUCO_NRD_ALLOW`), `ALUCO_LANGUAGE`, `ALUCO_UI_ACCENT`. Then `docker compose up -d`.
+
+Laptop agents: create a new agent on the Pi (`docker compose exec aluco python -m aluco agent add <MAC>`) and re-run `sudo agent/install.sh <new address> <token>` on the laptop.
+
+A backup **from one real server to another** (new SSD, new Pi) is different – that is a full restore, see [operations.md](operations.md#on-a-new-server-new-ssd-new-pi).
 
 ## Open decisions
 
