@@ -16,11 +16,14 @@ source scripts/lib.sh
 DATA_DIR=$(data_dir)
 
 # Archiv vorab prüfen: nur relative Pfade unter data/ bzw. .env, keine Ausbrüche.
-if tar -tzf "$ARCHIVE" | grep -Eq '(^/|(^|/)\.\.(/|$))'; then
+# Liste erst vollständig lesen: "tar | grep -q" bricht mit pipefail beim ersten Treffer ab
+# (SIGPIPE) und würde einen Treffer als "nicht gefunden" werten.
+listing=$(tar -tzf "$ARCHIVE") || { echo "restore: Archiv nicht lesbar" >&2; exit 1; }
+if grep -Eq '(^/|(^|/)\.\.(/|$))' <<<"$listing"; then
   echo "restore: Archiv enthält unsichere Pfade – abgebrochen" >&2
   exit 1
 fi
-tar -tzf "$ARCHIVE" | grep -q "aluco/backup-snapshot.db" \
+grep -q "aluco/backup-snapshot.db" <<<"$listing" \
   || echo "restore: Hinweis – keine Aluco-Datenbank im Archiv" >&2
 
 if [[ $YES != 1 ]]; then
