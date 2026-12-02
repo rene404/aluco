@@ -9,7 +9,6 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versio
 ### Added
 - **Laptop agent – outgoing connections and data volume per program** (#75, opt-in with `ALUCO_AGENT_TRAFFIC=true`): which program talks to which address and port, and how much it receives and sends per hour. The device detail shows a new **Traffic** section (top programs and connections of the last 24 hours, new destinations marked). Works away from home too, as long as the agent reaches Aluco.
 - **New incident "Laptop: large upload"** when a program sends more than `ALUCO_AGENT_UPLOAD_MB` (default 500) within one hour; allow list `ALUCO_AGENT_UPLOAD_ALLOW`. Included in the AI pre-assessment and the example set.
-
 - **Install script and Raspberry Pi guide** (#78): `scripts/install.sh` sets up a fresh server in one go – checks prerequisites, creates `.env`, sets up AdGuard Home, takes over the NetAlertX token, builds and starts Aluco, enables Docker at boot; optional `--https`. Safe to run again. New guide [docs/raspberry-pi.md](docs/raspberry-pi.md): hardware recommendation (Pi 5 with 4 GB, NVMe), boot from NVMe, network. Tested in CI on arm64.
 
 ### Changed
