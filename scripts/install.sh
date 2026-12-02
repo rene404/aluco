@@ -147,13 +147,18 @@ ALUCO_ADGUARD_PASSWORD="$adguard_pw" ALUCO_RETENTION_DAYS="$(env_get ALUCO_RETEN
 env_set ADGUARD_PASSWORD "$adguard_pw"
 ok "AdGuard eingerichtet (Login admin)"
 
+# Als NetAlertX-Benutzer lesen: root hat im Container keine Capabilities (cap_drop: ALL)
+# und darf die Datenbank von Benutzer 20211 nicht öffnen.
 nax_token() {
-  docker exec aluco-netalertx sqlite3 /data/db/app.db \
+  docker exec -u 20211:20211 aluco-netalertx sqlite3 /data/db/app.db \
     "select setValue from Settings where setKey='API_TOKEN'" 2>/dev/null | tr -d "'\"\r\n"
 }
+nax_has_token() { [[ -n "$(nax_token)" ]]; }
 if [[ -z "$(env_get NETALERTX_API_TOKEN)" ]]; then
-  wait_for 180 bash -c "[[ -n \"\$(docker exec aluco-netalertx sqlite3 /data/db/app.db \"select setValue from Settings where setKey='API_TOKEN'\" 2>/dev/null)\" ]]" \
-    || die "NetAlertX liefert keinen API-Token – docker compose logs netalertx"
+  if ! wait_for 180 nax_has_token; then
+    docker exec -u 20211:20211 aluco-netalertx sqlite3 /data/db/app.db "select count(*) from Settings" >&2 || true
+    die "NetAlertX liefert keinen API-Token – docker compose logs netalertx"
+  fi
   env_set NETALERTX_API_TOKEN "$(nax_token)"
   ok "NetAlertX-Token übernommen"
 else
