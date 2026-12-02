@@ -25,8 +25,14 @@ jobs:
       - run: uv run ruff format --check .
       - run: uv run pytest
 
-  compose:
-    runs-on: ubuntu-latest
+  compose-platform:
+    name: compose (${{ matrix.runner }})
+    # amd64 und arm64 (Raspberry Pi 5) nativ, ohne Emulation.
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-latest, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -41,11 +47,21 @@ jobs:
           docker compose build aluco
           docker run --rm aluco:local --version
       - name: Shell-Skripte prüfen
+        if: matrix.runner == 'ubuntu-latest' # unabhängig von der Plattform, einmal reicht
         run: shellcheck scripts/*.sh agent/*.sh
+      - name: Festgelegte Images für amd64 und arm64 vorhanden
+        if: matrix.runner == 'ubuntu-latest'
+        run: scripts/check-platforms.sh
 
-  integration:
-    # Ganzer Stack: AdGuard, NetAlertX, Runner, Dashboard, Agent-API, MCP, HTTPS.
-    runs-on: ubuntu-latest
+  integration-platform:
+    name: integration (${{ matrix.runner }})
+    # Ganzer Stack: AdGuard, NetAlertX, Runner, Dashboard, Agent-API, MCP, HTTPS –
+    # auf amd64 und arm64 (Raspberry Pi 5).
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-latest, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -55,6 +71,21 @@ jobs:
         env:
           CI: "true"
         run: scripts/integration-test.sh
+
+  # Sammel-Jobs: der Branch-Schutz verlangt die Checks "compose" und "integration".
+  compose:
+    if: always()
+    needs: compose-platform
+    runs-on: ubuntu-latest
+    steps:
+      - run: test "${{ needs.compose-platform.result }}" = success
+
+  integration:
+    if: always()
+    needs: integration-platform
+    runs-on: ubuntu-latest
+    steps:
+      - run: test "${{ needs.integration-platform.result }}" = success
 
   secrets:
     runs-on: ubuntu-latest

@@ -10,6 +10,9 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versio
 - **Laptop agent – outgoing connections and data volume per program** (#75, opt-in with `ALUCO_AGENT_TRAFFIC=true`): which program talks to which address and port, and how much it receives and sends per hour. The device detail shows a new **Traffic** section (top programs and connections of the last 24 hours, new destinations marked). Works away from home too, as long as the agent reaches Aluco.
 - **New incident "Laptop: large upload"** when a program sends more than `ALUCO_AGENT_UPLOAD_MB` (default 500) within one hour; allow list `ALUCO_AGENT_UPLOAD_ALLOW`. Included in the AI pre-assessment and the example set.
 
+### Changed
+- **CI on arm64** (#77): the image build and the full integration test now also run natively on arm64 (Raspberry Pi 5). A new check `scripts/check-platforms.sh` fails if a pinned image (Dockerfile, Compose) has no amd64 or arm64 variant – e.g. after a dependency update.
+
 ### Upgrade notes
 - Update the agent on each Mac (`sudo agent/install.sh …`) to send the new data; older agents keep working.
 - Agent reports may now be up to 2 MB.
