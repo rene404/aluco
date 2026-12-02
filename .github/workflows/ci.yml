@@ -87,6 +87,45 @@ jobs:
     steps:
       - run: test "${{ needs.integration-platform.result }}" = success
 
+  install:
+    # scripts/install.sh wie auf dem Raspberry Pi: echtes Host-Netz, Port 53, arm64.
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Port 53 freigeben (systemd-resolved wie auf Ubuntu-Servern)
+        run: |
+          sudo systemctl stop systemd-resolved
+          sudo rm -f /etc/resolv.conf
+          echo "nameserver 9.9.9.9" | sudo tee /etc/resolv.conf >/dev/null
+          command -v dig >/dev/null || sudo apt-get install -y -qq dnsutils >/dev/null
+      - name: Installation ohne Rückfragen
+        run: |
+          ALUCO_ADGUARD_PASSWORD="ci-adguard-$(openssl rand -hex 8)" \
+          ALUCO_DASHBOARD_PASSWORD="ci-web-$(openssl rand -hex 8)" \
+          ALUCO_LANGUAGE=en scripts/install.sh
+      - name: Zweiter Lauf ändert nichts und fragt nichts
+        run: |
+          cp .env /tmp/env.before
+          scripts/install.sh </dev/null
+          diff /tmp/env.before .env
+      - name: DNS, Dashboard, Aluco-Lauf
+        run: |
+          dig +short @127.0.0.1 example.com | grep -q .
+          curl -fsS http://127.0.0.1:8088/healthz
+          for _ in $(seq 1 30); do docker logs aluco 2>&1 | grep -q "Lernmodus" && break; sleep 2; done
+          docker logs aluco 2>&1 | tail -5
+          docker logs aluco 2>&1 | grep -q "Lernmodus"
+          stat -c '%a' .env | grep -qx 600
+      - name: Logs bei Fehler
+        if: failure()
+        run: |
+          docker ps -a --format 'table {{.Names}}\t{{.Status}}'
+          for c in aluco-netalertx aluco-adguardhome aluco aluco-web; do echo "== $c"; docker logs --tail 60 "$c" 2>&1 || true; done
+          sudo ls -lan data data/* || true
+
   secrets:
     runs-on: ubuntu-latest
     steps:

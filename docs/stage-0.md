@@ -21,6 +21,8 @@ All run with Docker Compose (`compose.yaml`) in the server's host network.
 
 ## Setup
 
+> **Shortcut:** `scripts/install.sh` runs the following steps (up to and including starting Aluco) automatically – see [raspberry-pi.md](raspberry-pi.md). NetAlertX settings and device classification stay manual.
+
 ```sh
 git clone https://github.com/rene404/aluco.git && cd aluco
 cp .env.example .env              # adjust TZ, memory limits

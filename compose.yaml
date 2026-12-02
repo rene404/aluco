@@ -196,9 +196,8 @@ services:
       - CHOWN # Entrypoint setzt Rechte auf /data
       - SETUID # Entrypoint wechselt zu Nicht-root
       - SETGID
-    sysctls:
-      net.ipv4.conf.all.arp_ignore: 1
-      net.ipv4.conf.all.arp_announce: 2
+    # Keine sysctls (arp_ignore/arp_announce): im Host-Netz würden sie den ganzen Server
+    # verstellen, und aktuelles Docker (runc ≥ 1.2) lehnt sie dort ab – Container startet nicht.
     tmpfs:
       - /tmp:mode=1700,uid=0,gid=0,rw,noexec,nosuid,nodev,async,noatime,nodiratime
     volumes:
