@@ -119,6 +119,12 @@ jobs:
           docker logs aluco 2>&1 | tail -5
           docker logs aluco 2>&1 | grep -q "Lernmodus"
           stat -c '%a' .env | grep -qx 600
+      - name: Logs bei Fehler
+        if: failure()
+        run: |
+          docker ps -a --format 'table {{.Names}}\t{{.Status}}'
+          for c in aluco-netalertx aluco-adguardhome aluco aluco-web; do echo "== $c"; docker logs --tail 60 "$c" 2>&1 || true; done
+          sudo ls -lan data data/* || true
 
   secrets:
     runs-on: ubuntu-latest
