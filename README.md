@@ -19,6 +19,7 @@ Aluco does not replace proven tools, it builds on them: OPNsense, AdGuard Home, 
 |---|---|
 | [docs/architecture.md](docs/architecture.md) | Target picture, principles, stages 0–4 |
 | [docs/stage-0.md](docs/stage-0.md) | Stage 0: set up AdGuard Home + NetAlertX, rollback, acceptance |
+| [docs/raspberry-pi.md](docs/raspberry-pi.md) | Raspberry Pi 5: hardware, NVMe boot, `scripts/install.sh` |
 | [docs/opnsense.md](docs/opnsense.md) | Stage 1: disconnect devices via OPNsense, ARP table |
 | [docs/operations.md](docs/operations.md) | Operations: backup, restore, update, disk space |
 | [docs/https.md](docs/https.md) | HTTPS for the dashboard with Caddy and a local certificate authority |
