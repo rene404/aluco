@@ -15,6 +15,9 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versio
 - **CI on arm64** (#77): the image build and the full integration test now also run natively on arm64 (Raspberry Pi 5). A new check `scripts/check-platforms.sh` fails if a pinned image (Dockerfile, Compose) has no amd64 or arm64 variant – e.g. after a dependency update.
 
 ### Fixed
+- **Backups on Linux servers** (#79): `scripts/backup.sh` failed for a normal user with Docker access – the data belongs to root, NetAlertX and Aluco users. Packing and unpacking now run as root in a short-lived container; `restore.sh` keeps file owners (no `sudo chown` anymore), gets `--yes`, starts with HTTPS if Caddy data was restored and builds the image on a fresh server. Both scripts now read `ALUCO_DATA_DIR` from `.env` like Docker Compose.
+- **Restore safety check:** with `pipefail`, the check for `..` paths in the archive could miss a match (SIGPIPE from `grep -q`). The listing is now read completely first.
+- **NetAlertX API token changed at every restart** (#79): NetAlertX creates a random token on start unless `app.conf` contains one, so Aluco got HTTP 403 after a reboot, update or restore. `scripts/install.sh` now pins the token in `app.conf` – **existing installations: run `scripts/install.sh` once.**
 - **NetAlertX did not start on a Linux server with current Docker** (runc 1.2 or newer): the container set `net.ipv4.conf.all.arp_*` sysctls, which are rejected in the host network. Removed – they would have changed the whole server's settings anyway. Found by the new install test (#78).
 
 ### Upgrade notes

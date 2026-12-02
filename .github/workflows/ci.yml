@@ -48,7 +48,7 @@ jobs:
           docker run --rm aluco:local --version
       - name: Shell-Skripte prüfen
         if: matrix.runner == 'ubuntu-latest' # unabhängig von der Plattform, einmal reicht
-        run: shellcheck scripts/*.sh agent/*.sh
+        run: shellcheck -x scripts/*.sh agent/*.sh
       - name: Festgelegte Images für amd64 und arm64 vorhanden
         if: matrix.runner == 'ubuntu-latest'
         run: scripts/check-platforms.sh
@@ -119,6 +119,44 @@ jobs:
           docker logs aluco 2>&1 | tail -5
           docker logs aluco 2>&1 | grep -q "Lernmodus"
           stat -c '%a' .env | grep -qx 600
+      - name: Sichern, Server "neu aufsetzen", wiederherstellen
+        run: |
+          # Merkmal, das nach der Rücksicherung wieder da sein muss: Gerät mit Laptop-Agent
+          token=$(sed -n 's/^NETALERTX_API_TOKEN=//p' .env)
+          curl -fsS -X POST -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
+            http://127.0.0.1:20212/device/00:00:5e:00:53:01 \
+            --data '{"createNew": true, "devName": "ci-laptop", "devLastIP": "192.0.2.11", "devVendor": "Test"}' >/dev/null
+          docker compose run --rm -T aluco once
+          docker compose exec -T aluco python -m aluco agent add 00:00:5e:00:53:01 | head -1
+          echo "NetAlertX-Token (Prüfsummen) conf=$(sudo grep '^API_TOKEN' data/netalertx/config/app.conf | md5sum | cut -c1-8) db=$(docker exec -u 20211:20211 aluco-netalertx sqlite3 /data/db/app.db "select setValue from Settings where setKey='API_TOKEN'" | md5sum | cut -c1-8) env=$(sed -n 's/^NETALERTX_API_TOKEN=//p' .env | md5sum | cut -c1-8)"
+          cp .env /tmp/env.orig
+          scripts/backup.sh
+          archive=$(ls backups/aluco-*.tar.gz | tail -1)
+          cp "$archive" /tmp/aluco-backup.tar.gz
+          # wie eine neue SSD: Container, Daten und Einstellungen weg
+          docker compose --profile https down -v --remove-orphans
+          sudo rm -rf data backups .env
+          scripts/restore.sh --yes /tmp/aluco-backup.tar.gz
+          diff /tmp/env.orig .env
+      - name: Nach der Rücksicherung alles wie vorher
+        run: |
+          for _ in $(seq 1 45); do curl -fsS http://127.0.0.1:8088/healthz >/dev/null && break; sleep 2; done
+          curl -fsS http://127.0.0.1:8088/healthz
+          for _ in $(seq 1 30); do dig +short @127.0.0.1 example.org | grep -q . && break; sleep 2; done
+          dig +short @127.0.0.1 example.org | grep -q .
+          # AdGuard: alter Login gilt weiter (Einrichtung nicht erneut nötig)
+          pw=$(sed -n 's/^ADGUARD_PASSWORD=//p' .env)
+          curl -fsS -u "admin:$pw" http://127.0.0.1/control/status | grep -q '"running":true'
+          # NetAlertX: alter Token gilt weiter
+          sleep 20
+          echo "NetAlertX-Token (Prüfsummen) conf=$(sudo grep '^API_TOKEN' data/netalertx/config/app.conf | md5sum | cut -c1-8) db=$(docker exec -u 20211:20211 aluco-netalertx sqlite3 /data/db/app.db "select setValue from Settings where setKey='API_TOKEN'" | md5sum | cut -c1-8) env=$(sed -n 's/^NETALERTX_API_TOKEN=//p' .env | md5sum | cut -c1-8)"
+          token=$(sed -n 's/^NETALERTX_API_TOKEN=//p' .env)
+          for _ in $(seq 1 60); do curl -fsS -H "Authorization: Bearer $token" http://127.0.0.1:20212/devices >/dev/null && break; sleep 3; done
+          curl -fsS -H "Authorization: Bearer $token" http://127.0.0.1:20212/devices >/dev/null
+          # Aluco: Datenbank samt Gerät und Agent zurück
+          docker compose exec -T aluco python -m aluco agent list | tee /tmp/agents
+          grep -q "00:00:5e:00:53:01" /tmp/agents
+          echo "Rücksicherung vollständig"
       - name: Logs bei Fehler
         if: failure()
         run: |

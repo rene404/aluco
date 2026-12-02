@@ -48,7 +48,7 @@ dig +short @127.0.0.1 example.com                  # returns an IP
 2. Set `SCAN_SUBNETS` to your own network, e.g. `192.0.2.0/24 --interface=eth0` (check network and interface with `ip -4 addr`).
 3. Turn on notifications for new devices (e.g. ntfy or email).
 4. Protect the interface with a password (`SETPWD_enable_password`).
-5. **API token for Aluco:** Settings → copy `API_TOKEN` and enter it in `.env` as `NETALERTX_API_TOKEN`. The token also allows writing and deleting – Aluco only uses it for reading, but treat it like a password anyway.
+5. **API token for Aluco:** Settings → copy `API_TOKEN` and enter it in `.env` as `NETALERTX_API_TOKEN`. Then press **Save** in the NetAlertX settings so the token is written to its `app.conf` – otherwise NetAlertX creates a new one at its next start and Aluco gets HTTP 403. (`scripts/install.sh` does this for you.) The token also allows writing and deleting – Aluco only uses it for reading, but treat it like a password anyway.
 
 ### Aluco service
 
