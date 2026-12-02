@@ -9,7 +9,9 @@
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
-DATA_DIR="${ALUCO_DATA_DIR:-./data}"
+# shellcheck source=scripts/lib.sh
+source scripts/lib.sh
+DATA_DIR=$(data_dir)
 TARGET="${1:-./backups}"
 KEEP="${ALUCO_BACKUP_KEEP:-7}"
 STAMP=$(date +%Y%m%d-%H%M%S)
