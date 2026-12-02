@@ -154,15 +154,37 @@ nax_token() {
     "select setValue from Settings where setKey='API_TOKEN'" 2>/dev/null | tr -d "'\"\r\n"
 }
 nax_has_token() { [[ -n "$(nax_token)" ]]; }
-if [[ -z "$(env_get NETALERTX_API_TOKEN)" ]]; then
-  if ! wait_for 180 nax_has_token; then
-    docker exec -u 20211:20211 aluco-netalertx sqlite3 /data/db/app.db "select count(*) from Settings" >&2 || true
-    die "NetAlertX liefert keinen API-Token – docker compose logs netalertx"
-  fi
-  env_set NETALERTX_API_TOKEN "$(nax_token)"
+if ! wait_for 180 nax_has_token; then
+  docker exec -u 20211:20211 aluco-netalertx sqlite3 /data/db/app.db "select count(*) from Settings" >&2 || true
+  die "NetAlertX liefert keinen API-Token – docker compose logs netalertx"
+fi
+token=$(env_get NETALERTX_API_TOKEN)
+if [[ -z "$token" ]]; then
+  token=$(nax_token)
+  env_set NETALERTX_API_TOKEN "$token"
   ok "NetAlertX-Token übernommen"
 else
   ok "NetAlertX-Token vorhanden"
+fi
+# NetAlertX erzeugt bei jedem Start einen neuen Token, solange keiner in app.conf steht –
+# nach einem Neustart, Update oder einer Rücksicherung bekäme Aluco dann 403. Deshalb festschreiben.
+[[ "$token" =~ ^[A-Za-z0-9_-]{8,}$ ]] || die "NetAlertX-Token in .env hat ein unerwartetes Format"
+docker exec -i -u 20211:20211 aluco-netalertx python3 - "$token" <<'PY'
+import pathlib, re, sys
+conf = pathlib.Path("/data/config/app.conf")
+line = f"API_TOKEN='{sys.argv[1]}'"
+text = conf.read_text()
+if re.search(r"(?m)^API_TOKEN=", text):
+    text = re.sub(r"(?m)^API_TOKEN=.*$", line, text)
+else:
+    text = text.rstrip("\n") + "\n" + line + "\n"
+conf.write_text(text)
+PY
+nax_token_is() { [[ "$(nax_token)" == "$1" ]]; }
+if wait_for 90 nax_token_is "$token"; then
+  ok "NetAlertX-Token festgeschrieben (übersteht Neustarts)"
+else
+  warn "NetAlertX hat den Token noch nicht übernommen – nach docker compose restart netalertx prüfen"
 fi
 
 # --- 4. Dashboard-Passwort --------------------------------------------------------
