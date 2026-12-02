@@ -121,10 +121,13 @@ jobs:
           stat -c '%a' .env | grep -qx 600
       - name: Sichern, Server "neu aufsetzen", wiederherstellen
         run: |
-          # Merkmal, das nach der Rücksicherung wieder da sein muss: Chronik der Aluco-Datenbank
-          events=$(docker compose exec -T aluco python -c "import sqlite3; print(sqlite3.connect('file:/data/aluco.db?mode=ro', uri=True).execute('select count(*) from events').fetchone()[0])")
-          test "$events" -ge 1
-          echo "$events" > /tmp/events.before
+          # Merkmal, das nach der Rücksicherung wieder da sein muss: Gerät mit Laptop-Agent
+          token=$(sed -n 's/^NETALERTX_API_TOKEN=//p' .env)
+          curl -fsS -X POST -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
+            http://127.0.0.1:20212/device/00:00:5e:00:53:01 \
+            --data '{"createNew": true, "devName": "ci-laptop", "devLastIP": "192.0.2.11", "devVendor": "Test"}' >/dev/null
+          docker compose run --rm -T aluco once
+          docker compose exec -T aluco python -m aluco agent add 00:00:5e:00:53:01 | head -1
           cp .env /tmp/env.orig
           scripts/backup.sh
           archive=$(ls backups/aluco-*.tar.gz | tail -1)
@@ -147,8 +150,9 @@ jobs:
           token=$(sed -n 's/^NETALERTX_API_TOKEN=//p' .env)
           for _ in $(seq 1 60); do curl -fsS -H "Authorization: Bearer $token" http://127.0.0.1:20212/devices >/dev/null && break; sleep 3; done
           curl -fsS -H "Authorization: Bearer $token" http://127.0.0.1:20212/devices >/dev/null
-          # Aluco: Datenbank zurück (Chronik mindestens so lang wie vorher)
-          test "$(docker compose exec -T aluco python -c "import sqlite3; print(sqlite3.connect('file:/data/aluco.db?mode=ro', uri=True).execute('select count(*) from events').fetchone()[0])")" -ge "$(cat /tmp/events.before)"
+          # Aluco: Datenbank samt Gerät und Agent zurück
+          docker compose exec -T aluco python -m aluco agent list | tee /tmp/agents
+          grep -q "00:00:5e:00:53:01" /tmp/agents
           echo "Rücksicherung vollständig"
       - name: Logs bei Fehler
         if: failure()
