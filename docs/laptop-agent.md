@@ -1,6 +1,6 @@
 # Laptop agent (osquery)
 
-As of: 2026-11-27 · for **private** Macs only – never install on company devices
+As of: 2026-12-01 · for **private** Macs only – never install on company devices
 
 Every 10 minutes, the agent runs fixed, **read-only** [osquery](https://osquery.io) queries and sends the result to Aluco. Aluco remembers what it knows and reports anything new as an incident.
 
@@ -10,6 +10,7 @@ Every 10 minutes, the agent runs fixed, **read-only** [osquery](https://osquery.
 | Autostart (LaunchAgents/-Daemons outside `/System`) | a new entry appears | medium |
 | Logins | a new **remote** login (e.g. SSH) appears | medium |
 | Firewall, FileVault, Gatekeeper, SIP | a basic security setting is off – resolved automatically as soon as it is back on | medium/high |
+| Data volume per program (opt-in, see below) | a program uploads more than `ALUCO_AGENT_UPLOAD_MB` within one hour | medium |
 
 The **first report only learns** (everything present counts as known) – separately for open ports, autostart entries and logins: each kind is learned with the first report that contains at least one entry of it. Empty or partial reports (e.g. osquery without permissions yet) therefore do not end the learning for the other kinds. Only for a kind that stays empty for good is its very first entry learned without a report.
 
@@ -26,6 +27,18 @@ macOS services do not all open their ports at once, and many programs use random
 - **System programs:** random ports of programs under `/System/`, `/usr/libexec/`, `/usr/sbin/` and `/usr/bin/` are not reported – but only while SIP is on, because only then can these folders not be changed. Fixed ports (e.g. 68/udp) are still reported.
 - **Allow list:** `ALUCO_AGENT_PORT_ALLOW` (comma-separated) – a program name (`WhatsApp`) or an entry as shown in the incident (`5000/tcp ControlCenter`; random ports appear in the incident as `dynamisch/udp firefox` – `dynamic/udp firefox` is accepted too). Upper/lower case does not matter. Applies to all laptops.
   Note: the program name comes from the process and can be chosen freely – a malicious program called `WhatsApp` would also be allowed. Allow only what you need, and prefer exact entries with a fixed port.
+
+### Outgoing connections and data volume (opt-in)
+
+With `ALUCO_AGENT_TRAFFIC=true`, Aluco also stores what the laptop sends out – at home and away, as long as the agent can reach Aluco:
+
+- **Connections:** which program talks to which address and port (osquery `process_open_sockets`). Stored aggregated per program, address, port and protocol with first/last seen – not every single connection. Loopback, link-local and multicast addresses are skipped, as are connections to the laptop's own open ports. This is a snapshot every 10 minutes: short connections in between are missed.
+- **Data volume:** bytes received and sent per program and hour (macOS `nettop`). nettop counts since each process started; Aluco computes the difference to the previous report. The first report, and any report more than 30 minutes after the previous one (laptop asleep or away without a connection to Aluco), only sets a new starting point – otherwise the traffic of many hours would be counted as one. nettop shortens program names to 15 characters, so they can differ slightly from the connection list. nettop only sees processes that are still running at report time: a program that sends data and exits within the 10 minutes in between is missed.
+- **Large upload:** a program that sends more than `ALUCO_AGENT_UPLOAD_MB` (default 500) within one hour becomes an incident – once per hour when the limit is crossed. Not during the learning phase (`ALUCO_AGENT_LEARN_HOURS` after the first counters). Often harmless (cloud backup, video call): **ignore** the incident and that program is not reported again, or add it to `ALUCO_AGENT_UPLOAD_ALLOW` (comma-separated program names, as in the incident, case does not matter).
+
+The device detail shows a **Traffic** section with the top programs and the connections of the last 24 hours; destinations first seen within 24 hours are marked "new". Data is deleted after the retention period (`ALUCO_RETENTION_DAYS`).
+
+The agent always sends both sections (agent version 2); while the switch is off, Aluco discards them. To use it, update the agent on the Mac (`sudo agent/install.sh …` again) – older agents simply send nothing.
 
 ## Setup
 
@@ -46,7 +59,8 @@ Removal: `sudo agent/uninstall.sh` and `aluco agent remove <device>`.
 
 - Fixed queries in the script, no remote control: Aluco cannot command the agent.
 - Token per device (stored in Aluco only as a hash), passed to curl via stdin – never in the process list.
-- Report max. 1 MB, at most every 30 s, values sanitized and truncated.
+- Report max. 2 MB, at most every 30 s, values sanitized and truncated.
+- Connections and data volume are personal data (which services you use, when). They stay on your Aluco server, are off by default and never go to the AI pre-assessment except program name and upload size of a "large upload" incident.
 - User names in paths are shortened to `~`; only the program, shortened path and port go to the AI pre-assessment.
 - If you mark the device as **company**, Aluco deletes the agent and all entries and no longer accepts reports.
 - Without HTTPS, the token travels unencrypted across the home network – as with the dashboard, a TLS reverse proxy is recommended.

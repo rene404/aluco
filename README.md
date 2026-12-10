@@ -9,7 +9,7 @@ Monitoring for home networks and laptops: device inventory, detection of unusual
 
 Aluco does not replace proven tools, it builds on them: OPNsense, AdGuard Home, NetAlertX and Suricata provide the data, Aluco brings it together and turns it into a workflow of *incident → assess → act*.
 
-**Status:** v0.6.0 – software for stages 0 and 1 complete (dashboard, AI pre-assessment with Claude – directly or via OpenRouter – or local Ollama, MCP, laptop agent, disconnect via OPNsense, newly registered domains, rule quality, weekly report, English and German); deployment on the Raspberry Pi is pending. Changes: [CHANGELOG.md](CHANGELOG.md).
+**Status:** v0.7.0 – software for stages 0 and 1 complete (dashboard, AI pre-assessment with Claude – directly or via OpenRouter – or local Ollama, MCP, laptop agent, disconnect via OPNsense, newly registered domains, rule quality, weekly report, English and German); deployment on the Raspberry Pi is pending. Changes: [CHANGELOG.md](CHANGELOG.md).
 
 > Aluco is available in English: set `ALUCO_LANGUAGE=en` for the dashboard, ntfy alerts, the weekly report, the MCP server and the AI assessment.
 
@@ -19,6 +19,7 @@ Aluco does not replace proven tools, it builds on them: OPNsense, AdGuard Home, 
 |---|---|
 | [docs/architecture.md](docs/architecture.md) | Target picture, principles, stages 0–4 |
 | [docs/stage-0.md](docs/stage-0.md) | Stage 0: set up AdGuard Home + NetAlertX, rollback, acceptance |
+| [docs/raspberry-pi.md](docs/raspberry-pi.md) | Raspberry Pi 5: hardware, NVMe boot, `scripts/install.sh` |
 | [docs/opnsense.md](docs/opnsense.md) | Stage 1: disconnect devices via OPNsense, ARP table |
 | [docs/operations.md](docs/operations.md) | Operations: backup, restore, update, disk space |
 | [docs/https.md](docs/https.md) | HTTPS for the dashboard with Caddy and a local certificate authority |

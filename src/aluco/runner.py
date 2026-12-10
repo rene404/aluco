@@ -149,6 +149,7 @@ class Runner:
         self._store.purge_events(older_than=cutoff)
         self._store.purge_stats(older_than=cutoff)
         self._store.purge_host_items(older_than=cutoff)
+        self._store.purge_agent_traffic(older_than=cutoff)
         self._store.purge_history(older_than=now - HISTORY_RETENTION)
 
         assessments = self._assess(result.alerts, now, summary)

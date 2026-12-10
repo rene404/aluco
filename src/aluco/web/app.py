@@ -76,7 +76,7 @@ HERE = Path(__file__).parent
 COOKIE = "aluco_session"
 PUBLIC_PATHS = ("/login", "/static/", "/healthz", "/theme.css")
 AGENT_PATH = "/api/agent/"  # eigene Anmeldung per Token, kein Cookie → keine CSRF-Gefahr
-MAX_REPORT_BYTES = 1024 * 1024
+MAX_REPORT_BYTES = 2 * 1024 * 1024  # mit Verbindungen und Datenmenge (#75)
 MIN_REPORT_INTERVAL = 30  # Sekunden zwischen zwei Berichten eines Agenten
 
 SEVERITY_DE = {
@@ -217,6 +217,7 @@ def create_app(
         rel=lambda dt: views.relative(dt, utcnow(), tz),
         fmt_int=i18n.fmt_int,
         fmt_dec=i18n.fmt_dec,
+        fmt_bytes=views.fmt_bytes,
         _=i18n._,
         ngettext=i18n.ngettext,
         lang=i18n.get_language(),
@@ -549,6 +550,8 @@ def create_app(
             history = views.collapse_events(s.events(limit=200, device_mac=mac), limit=10)
             agent = s.agent(mac)
             host = s.host_items(mac) if agent else []
+            traffic = s.top_traffic(mac, since=now - timedelta(hours=24)) if agent else []
+            conns = s.connections(mac, since=now - timedelta(hours=24)) if agent else []
             block = s.block(mac)
         if only_new:
             domains = [d for d in domains if d[1] >= week_ago]
@@ -569,6 +572,10 @@ def create_app(
             host_ports=[h for h in host if h["kind"] == "port"],
             host_autostart=[h for h in host if h["kind"] == "autostart"],
             host_logins=[h for h in host if h["kind"] == "login"],
+            traffic_enabled=cfg.agent.traffic,
+            traffic=traffic,
+            connections=conns,
+            day_ago=now - timedelta(hours=24),
             posture_names={k: v[0] for k, v in POSTURE_CHECKS.items()},
             saved=request.query_params.get("saved") == "1",
             released=request.query_params.get("released") == "1",

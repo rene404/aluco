@@ -33,12 +33,31 @@ q() {  # Abfrage → JSON-Liste; bei Fehler (Tabelle fehlt) leere Liste
   [[ -n "$out" ]] && printf '%s' "$out" || printf '[]'
 }
 
+traffic() {  # nettop: Bytes ein/aus je Prozess seit Prozessstart → JSON-Liste
+  # Zeile "name.pid,bytes_in,bytes_out," – der Name kann Kommas/Punkte enthalten, darum von rechts.
+  if ! command -v nettop >/dev/null; then printf '[]'; return; fi
+  LC_ALL=C nettop -P -L 1 -x -J bytes_in,bytes_out 2>/dev/null | LC_ALL=C awk -F, '
+    function esc(s) { gsub(/\\/, "\\\\", s); gsub(/"/, "\\\"", s); gsub(/[[:cntrl:]]/, "", s); return s }
+    NR == 1 { next }
+    NF >= 4 {
+      bin = $(NF-2); bout = $(NF-1)
+      if (bin !~ /^[0-9]+$/ || bout !~ /^[0-9]+$/ || bin + bout == 0 || n >= 2000) next
+      proc = $1; for (i = 2; i <= NF-3; i++) proc = proc "," $i
+      dot = 0; for (i = length(proc); i > 0; i--) if (substr(proc, i, 1) == ".") { dot = i; break }
+      if (dot == 0) next
+      pid = substr(proc, dot+1); name = substr(proc, 1, dot-1)
+      if (pid !~ /^[0-9]+$/ || name == "") next
+      printf "%s{\"name\":\"%s\",\"pid\":\"%s\",\"bytes_in\":\"%s\",\"bytes_out\":\"%s\"}", (n++ ? "," : "["), esc(name), pid, bin, bout
+    }
+    END { if (n) printf "]"; else printf "[]" }' || printf '[]'
+}
+
 tmp=$(mktemp -t aluco-agent)
 chmod 600 "$tmp"
 trap 'rm -f "$tmp"' EXIT
 
 {
-  printf '{"agent_version":"1"'
+  printf '{"agent_version":"2"'
   printf ',"system":%s' "$(q "SELECT hostname, computer_name, hardware_model FROM system_info;")"
   printf ',"os":%s' "$(q "SELECT name, version FROM os_version;")"
   printf ',"listening_ports":%s' "$(q "SELECT DISTINCT lp.port, lp.protocol, lp.address, p.name, p.path FROM listening_ports lp LEFT JOIN processes p USING (pid) WHERE lp.port != 0;")"
@@ -48,6 +67,9 @@ trap 'rm -f "$tmp"' EXIT
   printf ',"filevault":%s' "$(q "SELECT de.encrypted FROM mounts m JOIN disk_encryption de ON de.name = m.device WHERE m.path = '/System/Volumes/Data';")"
   printf ',"gatekeeper":%s' "$(q "SELECT assessments_enabled FROM gatekeeper;")"
   printf ',"sip":%s' "$(q "SELECT enabled FROM sip_config WHERE config_flag = 'sip';")"
+  # #75 – Aluco speichert beides nur mit ALUCO_AGENT_TRAFFIC=true
+  printf ',"connections":%s' "$(q "SELECT DISTINCT p.name, s.protocol, s.remote_address, s.remote_port FROM process_open_sockets s LEFT JOIN processes p USING (pid) WHERE s.family IN (2, 10) AND s.remote_port != 0 AND s.remote_address NOT IN ('', '127.0.0.1', '::1') AND s.local_port NOT IN (SELECT port FROM listening_ports) LIMIT 2000;")"
+  printf ',"traffic":%s' "$(traffic)"
   printf '}'
 } > "$tmp"
 

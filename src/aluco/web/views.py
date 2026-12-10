@@ -14,7 +14,7 @@ from zoneinfo import ZoneInfo
 
 from aluco.agent import POSTURE_CHECKS
 from aluco.ai import RULE_NAME
-from aluco.i18n import _, ngettext
+from aluco.i18n import _, fmt_dec, ngettext
 from aluco.i18n import fmt_int as fmt_int
 from aluco.model import Device, Event, EventKind, Incident, Severity
 
@@ -403,8 +403,35 @@ def explain(incident: Incident) -> list[str]:
             else d.get("text") or _("Eine Sicherheitsgrundlage ist ausgeschaltet.")
         )
         facts.append(_("Wird automatisch erledigt, sobald der Agent sie wieder als an meldet"))
+    elif incident.rule == "agent_upload":
+        facts.append(
+            _(
+                "{program} hat in einer Stunde {mb} MB hochgeladen (Grenze {limit} MB)",
+                program=d.get("program", "?"),
+                mb=d.get("upload_mb", "?"),
+                limit=d.get("limit_mb", "?"),
+            )
+        )
+        facts.append(
+            _(
+                "Oft harmlos (Cloud-Sicherung, Videoanruf, Datei-Upload). Kennst du das "
+                "Programm, Vorfall ignorieren – dann wird es nicht mehr gemeldet."
+            )
+        )
     else:
         facts += [f"{k}: {v}" for k, v in sorted(d.items())]
     if incident.occurrences > 1:
         facts.append(_("{n}× aufgetreten", n=incident.occurrences))
     return facts
+
+
+def fmt_bytes(n: int) -> str:
+    """Bytes lesbar: 950 B, 12 KB, 3,4 MB, 1,2 GB (Basis 1024, Dezimalzeichen je Sprache)."""
+    if n < 1024:
+        return f"{n} B"
+    value = float(n)
+    for unit in ("KB", "MB", "GB"):
+        value /= 1024
+        if value < 1024 or unit == "GB":
+            break
+    return f"{fmt_dec(value, 0 if value >= 100 else 1)} {unit}"

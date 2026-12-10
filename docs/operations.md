@@ -1,6 +1,6 @@
 # Operations: backup, restore, update
 
-As of: 2026-11-19
+As of: 2026-12-02
 
 ## Backup – `scripts/backup.sh`
 
@@ -11,6 +11,7 @@ ALUCO_BACKUP_KEEP=14 scripts/backup.sh /mnt/usb/aluco
 
 - Runs **while in operation** – no DNS outage. The Aluco database is copied consistently with the SQLite online backup (works with any Aluco version, including before an update).
 - Contains `data/` (Aluco, AdGuard, NetAlertX, Caddy certificates), `.env` and `compose.override.yaml` if present. The threat list cache is left out.
+- Runs as a **normal user with Docker access** (no sudo): the data belongs to different users (AdGuard root, NetAlertX 20211, Aluco and Caddy 10001), so packing runs as root in a short-lived container from the `aluco:local` image without network. The archive itself belongs to you.
 - Archives are readable by the owner only (`600`). They contain **passwords, tokens and the private key of the HTTPS certificate authority** – store them off-site only encrypted.
 
 Daily and automatic (crontab of the user who is allowed to use Docker):
@@ -23,9 +24,21 @@ Daily and automatic (crontab of the user who is allowed to use Docker):
 
 ```sh
 scripts/restore.sh backups/aluco-20261119-033000.tar.gz
+scripts/restore.sh --yes <archive>      # without confirmation
 ```
 
-Asks for confirmation, stops the services, moves the current state to `data.vor-restore-<time>` (and `.env` likewise), unpacks, sets the permissions and restarts. Archives with absolute paths or `..` are rejected.
+Asks for confirmation, stops the services, moves the current state to `data.vor-restore-<time>` (and `.env` likewise), unpacks, and restarts – with HTTPS if the archive contains Caddy data. Unpacking runs as root in a container, so file owners are kept and no `sudo`/`chown` is needed. Archives with absolute paths or `..` are rejected.
+
+### On a new server (new SSD, new Pi)
+
+The backup contains everything: settings (`.env`), AdGuard login and settings, NetAlertX with its API token, the Aluco database with devices, incidents, history and laptop agents. Agents keep their tokens – only their server address may change.
+
+1. Set up the OS and Docker as in [raspberry-pi.md](raspberry-pi.md) (steps 1–2), clone the repo and check out the **same or a newer** version.
+2. Copy the archive over, e.g. `scp backups/aluco-….tar.gz aluco.local:`.
+3. `scripts/restore.sh <archive>` – it builds the Aluco image if needed and starts everything.
+4. If the server's IP changed: update the DNS setting in the router and `ALUCO_HTTPS_SITES`, and re-run `agent/install.sh` on each laptop with the new address.
+
+CI tests exactly this on arm64 for every change: install, back up, wipe everything, restore, check.
 
 ## Update – `scripts/update.sh`
 
