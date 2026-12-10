@@ -2,9 +2,9 @@
 
 Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions follow [SemVer](https://semver.org/).
 
-## [Unreleased]
+## [0.7.0] – 2026-12-10
 
-**Database schema v9** (migrated automatically).
+Data volume per program on laptops, Raspberry Pi installation and backup fixes for Linux servers. **Database schema v9** (migrated automatically).
 
 ### Added
 - **Laptop agent – outgoing connections and data volume per program** (#75, opt-in with `ALUCO_AGENT_TRAFFIC=true`): which program talks to which address and port, and how much it receives and sends per hour. The device detail shows a new **Traffic** section (top programs and connections of the last 24 hours, new destinations marked). Works away from home too, as long as the agent reaches Aluco.
@@ -12,6 +12,8 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versio
 - **Install script and Raspberry Pi guide** (#78): `scripts/install.sh` sets up a fresh server in one go – checks prerequisites, creates `.env`, sets up AdGuard Home, takes over the NetAlertX token, builds and starts Aluco, enables Docker at boot; optional `--https`. Safe to run again. New guide [docs/raspberry-pi.md](docs/raspberry-pi.md): hardware recommendation (Pi 5 with 4 GB, NVMe), boot from NVMe, network. Tested in CI on arm64.
 
 ### Changed
+- **NetAlertX 26.11.1** (from 26.10.28). Aluco only uses the current `/devices` API, not the endpoints NetAlertX is phasing out.
+- Python dependencies (`anthropic` 2.14.0, `httpx` 0.29.0) updated.
 - **CI on arm64** (#77): the image build and the full integration test now also run natively on arm64 (Raspberry Pi 5). A new check `scripts/check-platforms.sh` fails if a pinned image (Dockerfile, Compose) has no amd64 or arm64 variant – e.g. after a dependency update.
 
 ### Fixed
@@ -191,6 +193,7 @@ First version: software for **stage 0** (inventory + DNS log without rebuilding 
 - Dashboard without built-in HTTPS – a reverse proxy with TLS is recommended.
 - NetAlertX scan and continuous operation on the Raspberry Pi not yet tested.
 
+[0.7.0]: https://github.com/rene404/aluco/releases/tag/v0.7.0
 [0.6.0]: https://github.com/rene404/aluco/releases/tag/v0.6.0
 [0.5.2]: https://github.com/rene404/aluco/releases/tag/v0.5.2
 [0.5.1]: https://github.com/rene404/aluco/releases/tag/v0.5.1
