@@ -182,3 +182,41 @@ def test_agent_incident_is_pushed_by_next_run(store: Store) -> None:
     assert ok.notified == 1
     assert [i.rule for i in inbox.sent] == ["agent_posture"]
     assert runner.run_once(now=T0 + timedelta(minutes=15)).notified == 0
+
+
+class Phone(Inbox):
+    def __init__(self) -> None:
+        super().__init__()
+        self.texts: list[str] = []
+
+    def send_text(self, title: str, body: str, priority: str = "2") -> None:
+        self.texts.append(title)
+
+
+def test_rejected_login_is_pushed_and_shown(store: Store) -> None:
+    """#111: ein falscher Token blieb neun Tage unbemerkt – jetzt kommt sofort eine Meldung."""
+
+    class Rejecting(Devices):
+        def fetch_sightings(self) -> list[DeviceSighting]:
+            raise AdapterError("GET /devices: HTTP 403", auth=True)
+
+    phone = Phone()
+    runner = Runner(store, [Rejecting()], [], notifier=phone)
+    summary = runner.run_once(now=T0)
+    runner.run_once(now=T0 + timedelta(minutes=5))
+    assert phone.texts == ["Aluco: devices lehnt die Anmeldung ab"]
+    assert "Anmeldung abgelehnt" in summary.errors[0]
+    assert store.events(limit=5)[0].tag == "source_down"
+
+
+def test_incomplete_dns_is_recorded_separately(store: Store) -> None:
+    class Partial(Dns):
+        incomplete = True
+
+    phone = Phone()
+    runner = Runner(store, [], [Partial()], notifier=phone)
+    summary = runner.run_once(now=T0)
+    assert summary.errors == []
+    assert store.cursor("runner:last_incomplete") == "dns"
+    assert store.events(limit=5)[0].tag == "source_incomplete"
+    assert phone.texts == ["Aluco: Daten von dns unvollständig"]

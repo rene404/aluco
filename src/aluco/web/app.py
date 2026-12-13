@@ -304,6 +304,9 @@ def create_app(
             open_incidents = s.incidents(OPEN_STATUSES)
             last_run_raw = s.cursor("runner:last_run")
             last_errors = [e for e in (s.cursor("runner:last_errors") or "").split("\n") if e]
+            last_incomplete = [
+                n for n in (s.cursor("runner:last_incomplete") or "").split("\n") if n
+            ]
             week = s.dns_hourly(since=now - timedelta(days=8))
             events = views.collapse_events(s.events(limit=500, kinds=kinds), limit=12)
             top = s.top_devices(since=day_ago)
@@ -354,6 +357,7 @@ def create_app(
             change=change,
             last_run=datetime.fromisoformat(last_run_raw) if last_run_raw else None,
             last_errors=last_errors,
+            last_incomplete=last_incomplete,
             chart=chart,
             rng=rng,
             events=events,

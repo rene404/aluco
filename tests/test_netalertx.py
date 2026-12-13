@@ -89,3 +89,19 @@ def test_online_status_from_last_scan() -> None:
         )
     ).fetch_sightings()
     assert (online.online, offline.online, unknown.online) == (True, False, None)
+
+
+@pytest.mark.parametrize(("code", "auth"), [(401, True), (403, True), (500, False)])
+def test_http_errors_mark_rejected_login(
+    monkeypatch: pytest.MonkeyPatch, code: int, auth: bool
+) -> None:
+    import urllib.error
+    import urllib.request
+
+    def refuse(*_: object, **__: object) -> None:
+        raise urllib.error.HTTPError("http://x/devices", code, "nope", {}, None)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(urllib.request, "urlopen", refuse)
+    with pytest.raises(AdapterError) as err:
+        HttpJsonClient("http://127.0.0.1:20212")("GET", "/devices", {})
+    assert err.value.auth is auth

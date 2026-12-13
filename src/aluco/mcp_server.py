@@ -154,6 +154,7 @@ def build_server(db_path: Path, tz_name: str = "UTC") -> MCPServer:
             hourly = s.dns_hourly(since=now - timedelta(hours=24))
             last_run = s.cursor("runner:last_run")
             errors = [e for e in (s.cursor("runner:last_errors") or "").split("\n") if e]
+            incomplete = [n for n in (s.cursor("runner:last_incomplete") or "").split("\n") if n]
         return {
             "lage": views.situation(open_incidents).title,
             "offene_vorfaelle": [incident_brief(i, dev, ai) for i in open_incidents[:10]],
@@ -168,6 +169,7 @@ def build_server(db_path: Path, tz_name: str = "UTC") -> MCPServer:
             },
             "letzter_lauf": local(datetime.fromisoformat(last_run)) if last_run else None,
             "gestoerte_datenquellen": errors,
+            "unvollstaendige_datenquellen": incomplete,
         }
 
     @mcp.tool(annotations=READ_ONLY)

@@ -270,3 +270,18 @@ def test_web_config_proxy_settings() -> None:
     )
     assert cfg.trust_proxy and cfg.host == "127.0.0.1"
     assert WebConfig.from_env({"ALUCO_DASHBOARD_PASSWORD": PASSWORD}).trust_proxy is False
+
+
+def test_overview_shows_unreachable_and_incomplete_sources(client: TestClient, db: Path) -> None:
+    """#111: "nicht erreichbar" und "unvollständig" sind getrennt erkennbar."""
+    s = Store(db)
+    s.set_cursor(
+        "runner:last_errors", "netalertx: Anmeldung abgelehnt – Token oder Passwort prüfen"
+    )
+    s.set_cursor("runner:last_incomplete", "adguardhome")
+    s.close()
+    html = login(client).get("/").text
+    assert "2 gestört" in html
+    assert "Datenquelle nicht erreichbar" in html
+    assert "Daten unvollständig" in html
+    assert "adguardhome: Seitenlimit erreicht" in html

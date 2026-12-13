@@ -32,7 +32,7 @@
   </div>
   <div class="card kpi">
     <span class="kpi-label">{{ _("Datenquellen") }}</span>
-    <span class="kpi-value">{% if last_errors %}<span class="warn-text">{{ _("{n} gestört", n=last_errors | length) }}</span>{% else %}{{ _("ok") }}{% endif %}</span>
+    <span class="kpi-value">{% if last_errors or last_incomplete %}<span class="warn-text">{{ _("{n} gestört", n=(last_errors | length) + (last_incomplete | length)) }}</span>{% else %}{{ _("ok") }}{% endif %}</span>
     <span class="kpi-sub">{{ _("Letzter Lauf: {when}", when=rel(last_run) if last_run else _("noch keiner")) }}</span>
   </div>
 </section>
@@ -41,6 +41,12 @@
 <section class="card notice" role="alert">
   <strong>{{ _("Datenquelle nicht erreichbar") }}</strong>
   <ul>{% for e in last_errors %}<li>{{ e }}</li>{% endfor %}</ul>
+</section>
+{% endif %}
+{% if last_incomplete %}
+<section class="card notice" role="alert">
+  <strong>{{ _("Daten unvollständig") }}</strong>
+  <ul>{% for n in last_incomplete %}<li>{{ _("{name}: Seitenlimit erreicht – ältere Einträge fehlen", name=n) }}</li>{% endfor %}</ul>
 </section>
 {% endif %}
 
