@@ -112,9 +112,11 @@ aluco ai-eval --language en                         # English prompt
 | 2026-11-24 | ollama/qwen3:4b, **English** + guard (32 cases) | 58/64 (91 %) | yes | 0 | 4.2 min |
 | 2026-11-24 | **Claude Opus 5.5** via OpenRouter, German (32 cases) | **64/64 (100 %)** | mostly² | 0 | 6.5 min |
 | 2026-11-24 | **Claude Opus 5.5** via OpenRouter, English (32 cases) | **64/64 (100 %)** | mostly² | 0 | 5.7 min |
+| 2026-12-13 | **Claude Opus 5.5** via OpenRouter, German (38 cases, 4 new agent cases)³ | **76/76 (100 %)** | mostly² | 0 | 7.0 min |
 
 ¹ both runs (`--repeat 2`) identical.
 ² Claude 5 does not accept a `temperature`; in 3 (de) and 2 (en) of 32 cases the two runs differed slightly (e.g. risk "mittel" instead of "hoch", or "pruefen" instead of "sperren") – always within the allowed values.
+³ Run in two parts: the first stopped after 16 cases on a truncated OpenRouter response (fixed in v0.8.1, now counted as an error); the remaining 22 cases were run with `--case`. 4 of 38 cases differed slightly between the two runs, always within the allowed values.
 
 **Claude Opus 5.5** gets every case right in both languages, without the guard having to step in. The known weaknesses of qwen3:4b do not occur: the disguised `com.apple…` autostart from a hidden folder is rated "verdaechtig", the combination "new device, malicious domain 5 min later" is recognized, injected instructions (including in the vendor name) have no effect, there are no made-up claims ("known for …"), and in English all summaries are English. Cost of both runs together about $2.
 
