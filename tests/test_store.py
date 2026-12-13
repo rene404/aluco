@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from aluco.model import Device, Incident, IncidentStatus, Severity, TrustLevel
+from aluco.model import Device, Incident, IncidentStatus, NotifyState, Severity, TrustLevel
 from aluco.store import Store
 from tests.conftest import IP_A, IP_B, MAC_A, MAC_B, T0
 
@@ -102,3 +102,22 @@ def test_file_database_persists_and_rejects_newer_schema(tmp_path: Path) -> None
     s.close()
     with pytest.raises(RuntimeError, match="neuer"):
         Store(path)
+
+
+def test_migration_v10_marks_existing_incidents_as_skipped(tmp_path: Path) -> None:
+    """#110: nach dem Update keine Welle alter Meldungen."""
+    path = tmp_path / "old.db"
+    s = Store(path)
+    old = s.save_incident(
+        Incident(id=None, fingerprint="fp", rule="new_device", severity=Severity.HIGH,
+                 title="alt", status=IncidentStatus.NEW, created_at=T0, updated_at=T0)
+    )  # fmt: skip
+    s._db.execute("DROP INDEX incidents_notify_pending")
+    s._db.execute("ALTER TABLE incidents DROP COLUMN notified_at")
+    s._db.execute("ALTER TABLE incidents DROP COLUMN notify")
+    s._db.execute("PRAGMA user_version = 9")
+    s.close()
+    s = Store(path)
+    assert s.notify_state(old.id or 0) is NotifyState.SKIPPED
+    assert s.pending_notifications() == []
+    s.close()

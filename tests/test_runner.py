@@ -147,3 +147,38 @@ def test_runner_reports_low_disk(
     summary = Runner(store, [], [], disk_path=tmp_path).run_once(now=T0)
     assert summary.errors == ["speicher: nur noch 0.3 GB frei (1%)"]
     assert store.events()[0].title == "Speicherplatz knapp"
+
+
+class FlakyInbox(Inbox):
+    def __init__(self) -> None:
+        super().__init__()
+        self.fail = False
+
+    def send(self, incident: Incident, assessment: object = None) -> None:
+        if self.fail:
+            raise OSError("ntfy offline")
+        super().send(incident, assessment)
+
+
+def test_agent_incident_is_pushed_by_next_run(store: Store) -> None:
+    """#110: Vorfälle aus Agent-Berichten (vom Webdienst angelegt) werden gemeldet."""
+    from aluco.agent import hash_token, process_report
+    from tests.test_agent import REPORT, report
+
+    devices = Devices(DeviceSighting(mac=MAC_A, at=T0, ip=IP_A))
+    inbox = FlakyInbox()
+    runner = Runner(store, [devices], [], notifier=inbox)
+    runner.run_once(now=T0)  # Inventar lernen
+    store.add_agent(MAC_A, hash_token("x" * 30), T0)
+    process_report(store, MAC_A, REPORT, now=T0)  # erster Bericht lernt
+    process_report(store, MAC_A, report(firewall=[{"global_state": "0"}]), now=T0)
+
+    inbox.fail = True
+    failed = runner.run_once(now=T0 + timedelta(minutes=5))
+    assert (failed.notified, failed.notify_failed) == (0, 1)
+
+    inbox.fail = False
+    ok = runner.run_once(now=T0 + timedelta(minutes=10))
+    assert ok.notified == 1
+    assert [i.rule for i in inbox.sent] == ["agent_posture"]
+    assert runner.run_once(now=T0 + timedelta(minutes=15)).notified == 0

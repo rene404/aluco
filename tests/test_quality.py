@@ -105,6 +105,9 @@ def test_migration_backfills_existing_incidents(tmp_path: Path) -> None:
     s._db.execute("DROP TABLE incident_history")
     s._db.execute("ALTER TABLE events DROP COLUMN tag")
     s._db.execute("ALTER TABLE events DROP COLUMN subject")
+    s._db.execute("DROP INDEX incidents_notify_pending")  # v10
+    s._db.execute("ALTER TABLE incidents DROP COLUMN notified_at")
+    s._db.execute("ALTER TABLE incidents DROP COLUMN notify")
     s._db.execute("ALTER TABLE agents DROP COLUMN counters")  # v9
     s._db.execute("ALTER TABLE agents DROP COLUMN learned")  # v8
     s._db.execute("PRAGMA user_version = 5")

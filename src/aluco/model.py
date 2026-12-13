@@ -81,6 +81,14 @@ class IncidentStatus(StrEnum):
 OPEN_STATUSES = frozenset({IncidentStatus.NEW, IncidentStatus.INVESTIGATING})
 
 
+class NotifyState(StrEnum):
+    """Push-Meldung eines Vorfalls (#110): offen, zugestellt oder bewusst übersprungen."""
+
+    PENDING = "pending"  # neu oder wieder geöffnet, noch nicht zugestellt
+    SENT = "sent"  # der Push-Dienst hat den Empfang bestätigt
+    SKIPPED = "skipped"  # Altbestand, unter der Meldeschwelle, schon erledigt oder kein Dienst
+
+
 class HistoryKind(StrEnum):
     OPENED = "opened"  # neuer Vorfall
     REOPENED = "reopened"  # erledigter Befund trat erneut auf
