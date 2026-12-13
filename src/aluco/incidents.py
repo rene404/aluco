@@ -4,7 +4,8 @@
   zählen beim bestehenden hoch.
 - "Ignorieren" ist dauerhaft: ein ignorierter Befund meldet sich nicht wieder.
 - Ein erledigter Vorfall wird wieder geöffnet, wenn der Befund erneut auftritt.
-- Neue und wieder geöffnete Vorfälle werden für die Push-Meldung vorgemerkt.
+- Neue und wieder geöffnete Vorfälle werden für die Push-Meldung und die KI-Vorbewertung
+  vorgemerkt.
 - "Getrennt" ist nur für Geräte erlaubt, die getrennt werden dürfen (Schutzliste,
   Firmengeräte).
 """
@@ -18,6 +19,7 @@ from typing import Protocol
 from aluco.ai import Assessment
 from aluco.i18n import _
 from aluco.model import (
+    AiState,
     Device,
     Event,
     EventKind,
@@ -64,6 +66,7 @@ class IncidentStore(Protocol):
     def set_notify(
         self, incident_id: int, state: NotifyState, at: datetime | None = None
     ) -> None: ...
+    def set_ai(self, incident_id: int, state: AiState, attempts: int | None = None) -> None: ...
 
 
 class IncidentService:
@@ -118,6 +121,7 @@ class IncidentService:
         """
         if incident.id is not None:
             self._store.set_notify(incident.id, NotifyState.PENDING)
+            self._store.set_ai(incident.id, AiState.PENDING)  # #116: auch für Agent-Vorfälle
 
     def transition(
         self,

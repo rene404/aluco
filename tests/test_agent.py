@@ -20,7 +20,7 @@ from aluco.model import Device, IncidentStatus, TrustLevel
 from aluco.store import Store
 from aluco.web import WebConfig, create_app
 from aluco.web.app import MAX_REPORT_BYTES
-from tests.conftest import MAC_A, MAC_B, T0
+from tests.conftest import MAC_A, MAC_B, T0, undo_since_v10
 
 REPORT: dict[str, Any] = {
     "agent_version": "1",
@@ -384,10 +384,7 @@ def test_migration_v8_marks_kinds_with_items_as_learned(tmp_path: Path) -> None:
     s.save_device(Device(mac=MAC_A, first_seen=T0, last_seen=T0, name="Laptop"))
     s.add_agent(MAC_A, hash_token("x" * 30), T0)
     process_report(s, MAC_A, report(autostart=[]), now=T0)
-    s._db.execute("ALTER TABLE agents DROP COLUMN version")  # v11
-    s._db.execute("DROP INDEX incidents_notify_pending")  # v10
-    s._db.execute("ALTER TABLE incidents DROP COLUMN notified_at")
-    s._db.execute("ALTER TABLE incidents DROP COLUMN notify")
+    undo_since_v10(s._db)
     s._db.execute("ALTER TABLE agents DROP COLUMN counters")  # v9
     s._db.execute("ALTER TABLE agents DROP COLUMN learned")
     s._db.execute("PRAGMA user_version = 7")

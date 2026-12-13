@@ -107,6 +107,15 @@ class NotifyState(StrEnum):
     SKIPPED = "skipped"  # Altbestand, unter der Meldeschwelle, schon erledigt oder kein Dienst
 
 
+class AiState(StrEnum):
+    """KI-Vorbewertung eines Vorfalls (#116) – gleiche Warteschlange wie die Push-Meldung."""
+
+    PENDING = "pending"  # neu oder wieder geöffnet, noch nicht bewertet
+    DONE = "done"  # bewertet und gespeichert
+    FAILED = "failed"  # nach mehreren Fehlversuchen aufgegeben
+    SKIPPED = "skipped"  # Altbestand, Firmengerät, schon erledigt oder keine KI eingerichtet
+
+
 class HistoryKind(StrEnum):
     OPENED = "opened"  # neuer Vorfall
     REOPENED = "reopened"  # erledigter Befund trat erneut auf

@@ -2,6 +2,12 @@
 
 Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions follow [SemVer](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+- **Laptop agent incidents got no automatic AI assessment** (#116): only incidents found by the runner itself were pre-assessed. Every new or reopened incident is now queued for assessment, whichever way it was created; `ALUCO_AI_MAX_PER_RUN` applies to all of them together. A failed assessment no longer holds up the push alert and is retried after it, at most 3 attempts. Without AI, for closed incidents and for company devices nothing is queued. **Database schema v12** (migrated automatically; existing incidents are not assessed afterwards).
+- AI sample set: 4 more laptop agent cases (AirPlay receiver, Gatekeeper off, injected instruction in a program name, large upload after a new autostart entry) – 38 cases.
+
 ## [0.8.0] – 2026-12-13
 
 Stabilisation release from an external code review: push alerts for laptop agent incidents and failing data sources, complete cleanup for company devices, traffic opt-in on the Mac, quarantine checked against the firewall. **Database schema v11** (migrated automatically). **Update the laptop agent on every Mac** (see upgrade notes).
