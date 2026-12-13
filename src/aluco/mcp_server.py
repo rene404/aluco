@@ -332,7 +332,8 @@ def build_server(db_path: Path, tz_name: str = "UTC") -> MCPServer:
         """Was hat ein Gerät in einem Zeitraum gemacht? Entweder start/end als lokale Zeit
         (z. B. "2026-11-18T22:00" bis "2026-11-19T06:00" für "letzte Nacht") oder die
         letzten ``hours`` Stunden. Liefert Anfragen pro Stunde und die Domains der
-        betroffenen Tage (Domains gibt es nur pro Tag, nicht pro Stunde)."""
+        betroffenen Tage (Domains gibt es nur pro UTC-Tag, nicht pro Stunde – die Zahlen
+        können Anfragen vor dem Start und nach dem Ende enthalten)."""
         now = utcnow()
         until = parse_local(end) if end else now
         since = parse_local(start) if start else until - timedelta(hours=max(1, min(hours, 720)))
@@ -346,8 +347,7 @@ def build_server(db_path: Path, tz_name: str = "UTC") -> MCPServer:
                     "hinweis": "Firmengerät: nur passiv beobachtet, keine DNS-Daten gespeichert.",
                 }
             rows = [r for r in s.dns_hourly(since=since, mac=d.mac) if r[0] < until]
-            day_start = since.astimezone(tz).replace(hour=0, minute=0, second=0, microsecond=0)
-            domains = s.device_domain_stats(d.mac, since=day_start)
+            domains = s.device_domain_stats(d.mac, since=since, until=until)
             history = [
                 e for e in s.events(limit=200, device_mac=d.mac, since=since) if e.at < until
             ]
@@ -359,6 +359,10 @@ def build_server(db_path: Path, tz_name: str = "UTC") -> MCPServer:
             "pro_stunde": [
                 {"stunde": local(h), "anfragen": t, "blockiert": b} for h, t, b in rows if t
             ],
+            "domains_aufloesung": (
+                "Tageswerte, UTC – die Domainzahlen können Anfragen vor dem Start und nach "
+                "dem Ende des Zeitraums enthalten."
+            ),
             "domains_an_diesen_tagen": [
                 {"domain": n, "anfragen": c, "blockiert": b, "neu_seit": local(first)}
                 for n, first, c, b in sorted(domains, key=lambda x: -x[2])

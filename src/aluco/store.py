@@ -6,7 +6,7 @@ import json
 import sqlite3
 from collections.abc import Iterator
 from contextlib import contextmanager
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -464,21 +464,26 @@ class Store:
         return [(r[0], r[1]) for r in rows]
 
     def device_domain_stats(
-        self, mac: str, since: datetime
+        self, mac: str, since: datetime, until: datetime | None = None
     ) -> list[tuple[str, datetime, int, int]]:
-        """(Hauptdomain, zuerst gesehen, Anfragen, blockiert) für ein Gerät, neueste zuerst."""
+        """(Hauptdomain, zuerst gesehen, Anfragen, blockiert) für ein Gerät, neueste zuerst.
+
+        Gezählt wird je **UTC-Tag**: alle Tage, die sich mit ``[since, until)`` überschneiden.
+        Endet der Zeitraum genau um 00:00 UTC, zählt der dann beginnende Tag nicht mit (#115).
+        """
+        last_day = day_key(until - timedelta(microseconds=1)) if until else "9999-12-31"
         rows = self._db.execute(
             """
             SELECT d.domain, d.first_seen,
                    coalesce(sum(s.total), 0), coalesce(sum(s.blocked), 0)
             FROM device_domains d
             LEFT JOIN domain_daily s
-                   ON s.mac = d.mac AND s.domain = d.domain AND s.day >= ?
+                   ON s.mac = d.mac AND s.domain = d.domain AND s.day >= ? AND s.day <= ?
             WHERE d.mac = ?
             GROUP BY d.domain, d.first_seen
             ORDER BY d.first_seen DESC, d.domain
             """,
-            (day_key(since), mac),
+            (day_key(since), last_day, mac),
         ).fetchall()
         return [(r[0], _dt(r[1]), r[2], r[3]) for r in rows]
 

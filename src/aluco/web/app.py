@@ -23,6 +23,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 from starlette.applications import Starlette
+from starlette.concurrency import run_in_threadpool
 from starlette.middleware import Middleware
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
@@ -400,23 +401,33 @@ def create_app(
                 return PlainTextResponse(i18n._("Braucht die Firewall (Stufe 1)"), status_code=400)
             if form.get("confirm") != "ja":
                 return PlainTextResponse(i18n._("Trennen muss bestätigt werden"), status_code=400)
-        with store() as s:
-            try:
-                if new_status is IncidentStatus.DISCONNECTED:
-                    updated = disconnect(s, blocker, incident_id, note=note)  # type: ignore[arg-type]
-                else:
-                    with s.transaction():
-                        updated = IncidentService(s).transition(incident_id, new_status, note=note)
-            except KeyError:
-                return PlainTextResponse(i18n._("Vorfall nicht gefunden"), status_code=404)
-            except TransitionError as e:
-                return PlainTextResponse(str(e), status_code=409)
-            except (AdapterError, QuarantineError) as e:
-                return PlainTextResponse(
-                    i18n._("Trennen fehlgeschlagen: {error}", error=e), status_code=502
-                )
-            devices = {d.mac: d for d in s.devices()}
-            assessments = s.assessments()
+
+        def work() -> Response | tuple[Any, Any, Any]:
+            # Im Thread (#115): Trennen ruft die Firewall synchron auf. Store-Verbindung
+            # wird hier geöffnet – SQLite-Verbindungen bleiben in ihrem Thread.
+            with store() as s:
+                try:
+                    if new_status is IncidentStatus.DISCONNECTED:
+                        updated = disconnect(s, blocker, incident_id, note=note)  # type: ignore[arg-type]
+                    else:
+                        with s.transaction():
+                            updated = IncidentService(s).transition(
+                                incident_id, new_status, note=note
+                            )
+                except KeyError:
+                    return PlainTextResponse(i18n._("Vorfall nicht gefunden"), status_code=404)
+                except TransitionError as e:
+                    return PlainTextResponse(str(e), status_code=409)
+                except (AdapterError, QuarantineError) as e:
+                    return PlainTextResponse(
+                        i18n._("Trennen fehlgeschlagen: {error}", error=e), status_code=502
+                    )
+                return updated, {d.mac: d for d in s.devices()}, s.assessments()
+
+        outcome = await run_in_threadpool(work)
+        if isinstance(outcome, Response):
+            return outcome
+        updated, devices, assessments = outcome
         if is_htmx(request):
             return render(
                 request,
@@ -433,19 +444,30 @@ def create_app(
         if assessor is None:
             return PlainTextResponse(i18n._("KI-Vorbewertung ist nicht aktiviert"), status_code=400)
         incident_id = request.path_params["incident_id"]
-        error = ""
-        with store() as s:
-            try:
-                result = assess_incident(s, assessor, incident_id)  # schreibt nur am Ende
-                if result is None:
-                    error = i18n._("Firmengeräte werden nicht von der KI bewertet.")
-            except KeyError:
-                return PlainTextResponse(i18n._("Vorfall nicht gefunden"), status_code=404)
-            except AssessmentError as e:
-                error = str(e)
-            incident = s.incident_by_id(incident_id)
-            devices = {d.mac: d for d in s.devices()}
-            assessments = s.assessments()
+
+        def work() -> Response | tuple[Any, Any, Any, str]:
+            # Im Thread (#115): ein Modellaufruf dauert Sekunden und blockiert sonst alles.
+            error = ""
+            with store() as s:
+                try:
+                    result = assess_incident(s, assessor, incident_id)  # schreibt nur am Ende
+                    if result is None:
+                        error = i18n._("Firmengeräte werden nicht von der KI bewertet.")
+                except KeyError:
+                    return PlainTextResponse(i18n._("Vorfall nicht gefunden"), status_code=404)
+                except AssessmentError as e:
+                    error = str(e)
+                return (
+                    s.incident_by_id(incident_id),
+                    {d.mac: d for d in s.devices()},
+                    s.assessments(),
+                    error,
+                )
+
+        outcome = await run_in_threadpool(work)
+        if isinstance(outcome, Response):
+            return outcome
+        incident, devices, assessments, error = outcome
         if is_htmx(request):
             return render(
                 request,
@@ -592,14 +614,19 @@ def create_app(
             mac = normalize_mac(request.path_params["mac"])
         except ValueError:
             return PlainTextResponse(i18n._("Ungültige MAC-Adresse"), status_code=400)
-        with store() as s:
-            try:
-                release(s, blocker, mac)
-            except (AdapterError, QuarantineError) as e:
-                return PlainTextResponse(
-                    i18n._("Freigeben fehlgeschlagen: {error}", error=e), status_code=502
-                )
-        return RedirectResponse(f"/devices/{mac}?released=1", status_code=303)
+
+        def work() -> Response | None:
+            with store() as s:  # im Thread (#115): Firewall-Aufruf ist synchron
+                try:
+                    release(s, blocker, mac)  # type: ignore[arg-type]
+                except (AdapterError, QuarantineError) as e:
+                    return PlainTextResponse(
+                        i18n._("Freigeben fehlgeschlagen: {error}", error=e), status_code=502
+                    )
+            return None
+
+        failed = await run_in_threadpool(work)
+        return failed or RedirectResponse(f"/devices/{mac}?released=1", status_code=303)
 
     async def device_update(request: Request) -> Response:
         form = await request.form()
