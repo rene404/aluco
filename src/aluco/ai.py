@@ -497,6 +497,8 @@ class OllamaAssessor:
             raise AssessmentError(f"Ollama: HTTP {e.code} {detail}") from e
         except (urllib.error.URLError, TimeoutError, OSError) as e:
             raise AssessmentError(f"Ollama nicht erreichbar: {e}") from e
+        except ValueError as e:  # abgebrochene oder leere Antwort
+            raise AssessmentError("Ollama: Antwort ist kein gültiges JSON") from e
 
     def judge(self, context: dict[str, Any]) -> Judgement:
         payload = json.dumps(context, ensure_ascii=False, indent=2, sort_keys=True)
@@ -573,6 +575,8 @@ class OpenRouterAssessor:
             raise AssessmentError(f"OpenRouter: HTTP {e.code} {detail}") from e
         except (urllib.error.URLError, TimeoutError, OSError) as e:
             raise AssessmentError(f"OpenRouter nicht erreichbar: {e}") from e
+        except ValueError as e:  # z. B. nur Leerzeilen (Keep-alive), dann Abbruch
+            raise AssessmentError("OpenRouter: Antwort ist kein gültiges JSON") from e
 
     def judge(self, context: dict[str, Any]) -> Judgement:
         payload = json.dumps(context, ensure_ascii=False, indent=2, sort_keys=True)

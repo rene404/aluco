@@ -114,3 +114,20 @@ def test_other_models_get_temperature_zero() -> None:
     fake = Fake(_ok())
     OpenRouterAssessor("k", "qwen/qwen3-32b", post=fake).judge({"regel": "new_device"})
     assert fake.bodies[0]["temperature"] == 0
+
+
+@pytest.mark.parametrize("raw", [b"\n\n\n\n     ", b"", b'{"choices": [', b"\xff\xfe"])
+def test_broken_http_body_is_an_assessment_error(
+    monkeypatch: pytest.MonkeyPatch, raw: bytes
+) -> None:
+    """Bei ai-eval brach eine abgeschnittene Antwort von OpenRouter den ganzen Lauf ab."""
+    import io
+    import urllib.request
+
+    from aluco.ai import OllamaAssessor
+
+    monkeypatch.setattr(urllib.request, "urlopen", lambda req, timeout: io.BytesIO(raw))
+    with pytest.raises(AssessmentError, match="kein gültiges JSON"):
+        OpenRouterAssessor("k", "anthropic/claude-opus-5.5").judge({"regel": "new_device"})
+    with pytest.raises(AssessmentError, match="kein gültiges JSON"):
+        OllamaAssessor("http://192.0.2.5:11434", "qwen3:4b").judge({"regel": "new_device"})
