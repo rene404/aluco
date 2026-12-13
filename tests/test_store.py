@@ -112,6 +112,7 @@ def test_migration_v10_marks_existing_incidents_as_skipped(tmp_path: Path) -> No
         Incident(id=None, fingerprint="fp", rule="new_device", severity=Severity.HIGH,
                  title="alt", status=IncidentStatus.NEW, created_at=T0, updated_at=T0)
     )  # fmt: skip
+    s._db.execute("ALTER TABLE agents DROP COLUMN version")  # v11
     s._db.execute("DROP INDEX incidents_notify_pending")
     s._db.execute("ALTER TABLE incidents DROP COLUMN notified_at")
     s._db.execute("ALTER TABLE incidents DROP COLUMN notify")

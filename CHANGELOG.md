@@ -4,7 +4,7 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versio
 
 ## [Unreleased]
 
-**Database schema v10** (migrated automatically).
+**Database schema v11** (migrated automatically).
 
 ### Added
 - **Push alerts for data sources** (#111): a rejected login (HTTP 401/403 – e.g. a changed NetAlertX token, which went unnoticed for days before) is pushed at once; an unreachable source after `ALUCO_SOURCE_ALERT_MINUTES` (default 30). One alert per outage and source, plus a quiet all-clear. Covers the device inventory, DNS and OPNsense.
@@ -13,9 +13,11 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versio
 ### Fixed
 - **Laptop agent incidents were never pushed** (#110): incidents from agent reports (firewall off, new autostart entry, large upload, …) only appeared in the dashboard. Every new or reopened incident is now queued for a push notification, whichever way it was created, and delivered by the next run.
 - **Company device: incomplete cleanup** (#112): marking a device as company only deleted "new domain" incidents. Incidents of malicious and newly registered domains and all laptop agent incidents stayed – with domains, programs and paths – and were still shown in the dashboard and MCP. Every rule now declares centrally whether it holds behaviour data; all of them are deleted on the switch, and such incidents of company devices are never served even if one were left over.
+- **Traffic opt-in now starts on the Mac** (#113): the laptop agent (version 3) only queries outgoing connections and data volume when installed with `sudo agent/install.sh --traffic …`. Before, agent version 2 collected and sent them on every run and only the server discarded them. `ALUCO_AGENT_TRAFFIC=true` stays as a second switch on the server. The device page flags laptops still running agent version 2. **Database schema v11** (agent version).
 - **Failed push notifications were lost:** an alert now counts as delivered only when ntfy confirms it; otherwise it is retried on the next run.
 
 ### Upgrade notes
+- **Update the agent on every Mac** (`sudo agent/install.sh <URL> <TOKEN>`, add `--traffic` only if wanted). Agents of version 2 keep collecting connections and data volume until they are updated.
 - Existing incidents are marked as already handled during the migration – there is no wave of old notifications after the update.
 
 ## [0.7.0] – 2026-12-10

@@ -46,6 +46,9 @@
         <h2 id="laptop">{{ _("Laptop") }}</h2>
         <span class="muted small">{% if agent.last_report_at %}{{ _("Agent-Bericht {when}", when=rel(agent.last_report_at)) }}{% if agent.os %} · {{ agent.os }}{% endif %}{% else %}{{ _("Agent eingerichtet, noch kein Bericht") }}{% endif %}</span>
       </div>
+      {% if agent.version == "2" %}
+      <p class="notice small" role="note">{{ _("Dieser Agent (Version 2) erhebt Verbindungen und Datenmenge ohne Freigabe auf dem Mac. Bitte auf dem Mac aktualisieren: sudo agent/install.sh – mit --traffic nur, wenn das gewünscht ist.") }}</p>
+      {% endif %}
       {% if agent.posture %}
       <div class="posture">
         {% for key, on in agent.posture.items() %}
