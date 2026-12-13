@@ -12,6 +12,7 @@ from typing import Any
 
 from aluco.ai import Assessment
 from aluco.model import (
+    BEHAVIOUR_RULES,
     Device,
     Event,
     EventKind,
@@ -272,6 +273,12 @@ def _dt(value: str) -> datetime:
     return datetime.fromisoformat(value)
 
 
+# Verteidigung in der Tiefe (#112): Verhaltens-Vorfälle von Firmengeräten nie ausliefern,
+# auch wenn beim Umstellen etwas übrig geblieben wäre. Nur feste Regelnamen, keine Eingaben.
+_BEHAVIOUR_LIST = ",".join(f"'{r}'" for r in sorted(BEHAVIOUR_RULES))
+_HIDE_COMPANY_BEHAVIOUR = f"NOT (rule IN ({_BEHAVIOUR_LIST}) AND device_mac IN (SELECT mac FROM devices WHERE trust = 'company'))"  # noqa: E501, S608
+
+
 class Store:
     def __init__(self, path: str | Path = ":memory:", read_only: bool = False) -> None:
         if read_only:
@@ -527,7 +534,10 @@ class Store:
     # --- Vorfälle -----------------------------------------------------------------
 
     def incident_by_id(self, incident_id: int) -> Incident | None:
-        row = self._db.execute("SELECT * FROM incidents WHERE id = ?", (incident_id,)).fetchone()
+        row = self._db.execute(
+            f"SELECT * FROM incidents WHERE id = ? AND {_HIDE_COMPANY_BEHAVIOUR}",  # noqa: S608
+            (incident_id,),
+        ).fetchone()
         return _incident(row) if row else None
 
     def incident_by_fingerprint(self, fingerprint: str) -> Incident | None:
@@ -537,10 +547,10 @@ class Store:
         return _incident(row) if row else None
 
     def incidents(self, statuses: frozenset[IncidentStatus] | None = None) -> list[Incident]:
-        sql = "SELECT * FROM incidents"
+        sql = f"SELECT * FROM incidents WHERE {_HIDE_COMPANY_BEHAVIOUR}"  # noqa: S608
         params: tuple[str, ...] = ()
         if statuses:
-            sql += f" WHERE status IN ({','.join('?' * len(statuses))})"
+            sql += f" AND status IN ({','.join('?' * len(statuses))})"
             params = tuple(s.value for s in statuses)
         sql += " ORDER BY severity DESC, updated_at DESC"
         return [_incident(r) for r in self._db.execute(sql, params).fetchall()]
