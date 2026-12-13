@@ -14,9 +14,10 @@ from aluco.adapters.base import AdapterError, DeviceSource, DnsSource
 from aluco.ai import Assessment, AssessmentError, Assessor, assess_incident
 from aluco.config import Config, FirewallSettings
 from aluco.engine import Engine, RunResult
+from aluco.health import Problem, check_sources
 from aluco.i18n import _
 from aluco.model import DeviceSighting, DnsQuery, Event, EventKind, Incident, Severity, utcnow
-from aluco.notify import Notifier, TextSender, notify_all
+from aluco.notify import Notifier, TextSender, deliver_pending
 from aluco.nrd import NewlyRegistered
 from aluco.quarantine import Blocker, resync
 from aluco.report import REPORT_CURSOR, Schedule, build_report
@@ -74,7 +75,9 @@ class Runner:
         report: tuple[Schedule, TextSender] | None = None,
         disk_path: Path | None = None,
         blocker: Blocker | None = None,
+        source_alert_after: timedelta = timedelta(minutes=30),
     ) -> None:
+        self._source_alert_after = source_alert_after
         self._intel = threat_intel
         self._nrd = nrd
         self._report = report
@@ -102,12 +105,21 @@ class Runner:
             if warning:
                 errors.append(f"speicher: {warning}")
 
+        # Für die aktive Meldung (#111): nur die Quellen, von denen die Auswertung lebt.
+        problems: dict[str, Problem] = {}
+        incomplete: list[str] = []
+
+        def failed(name: str, e: AdapterError) -> None:
+            problems[name] = Problem.AUTH if e.auth else Problem.DOWN
+            hint = _("Anmeldung abgelehnt – Token oder Passwort prüfen") if e.auth else ""
+            errors.append(f"{name}: {hint} ({e})" if hint else f"{name}: {e}")
+
         sightings: list[DeviceSighting] = []
         for device_source in self._device_sources:
             try:
                 sightings.extend(device_source.fetch_sightings())
             except AdapterError as e:
-                errors.append(f"{device_source.name}: {e}")
+                failed(device_source.name, e)
 
         queries: list[DnsQuery] = []
         new_cursors: dict[str, str] = {}
@@ -117,8 +129,11 @@ class Runner:
             try:
                 fetched = dns_source.fetch_queries(since)
             except AdapterError as e:
-                errors.append(f"{dns_source.name}: {e}")
+                failed(dns_source.name, e)
                 continue
+            if getattr(dns_source, "incomplete", False):
+                problems.setdefault(dns_source.name, Problem.INCOMPLETE)
+                incomplete.append(dns_source.name)
             queries.extend(fetched)
             if fetched:
                 new_cursors[dns_source.name] = max(q.at for q in fetched).isoformat()
@@ -133,15 +148,32 @@ class Runner:
 
         if self._blocker is not None:
             try:
-                for change in resync(self._store, self._blocker):
+                sync = resync(self._store, self._blocker)
+                for change in sync.moved:
                     log.info("Getrenntes Gerät mit neuer IP nachgeführt: %s", change)
+                for title in sync.warnings:
+                    log.warning("Quarantäne: %s", title)
+                sender = self._source_sender()
+                if sync.warnings and sender is not None:
+                    # Ohne Gerätenamen – Details stehen in der Chronik (auch bei MINIMAL).
+                    try:
+                        sender.send_text(
+                            _("Aluco: Abweichung bei einer Gerätesperre"),
+                            _("Details in der Chronik."),
+                            "3",
+                        )
+                    except (urllib.error.URLError, TimeoutError, OSError, ValueError) as e:
+                        log.warning("Meldung zur Quarantäne nicht gesendet: %s", e)
             except AdapterError as e:
-                errors.append(f"opnsense: {e}")
+                failed("opnsense", e)
 
         # Für das Dashboard: wann lief Aluco zuletzt, welche Quellen fehlten?
         self._record_source_changes(errors, now)
+        self._record_incomplete(incomplete, now)
         self._store.set_cursor("runner:last_run", now.isoformat())
         self._store.set_cursor("runner:last_errors", "\n".join(errors))
+        self._store.set_cursor("runner:last_incomplete", "\n".join(incomplete))
+        check_sources(self._store, problems, now, self._source_sender(), self._source_alert_after)
 
         summary = RunSummary(result=result, learn_only=learn_only, errors=errors)
         cutoff = now - self._retention
@@ -152,11 +184,10 @@ class Runner:
         self._store.purge_agent_traffic(older_than=cutoff)
         self._store.purge_history(older_than=now - HISTORY_RETENTION)
 
-        assessments = self._assess(result.alerts, now, summary)
-        if self._notifier and result.alerts:
-            summary.notified, summary.notify_failed = notify_all(
-                self._notifier, result.alerts, self._min_severity, assessments
-            )
+        self._assess(result.alerts, now, summary)
+        # Alle vorgemerkten Meldungen – auch aus Agent-Berichten und früheren Fehlversuchen.
+        delivery = deliver_pending(self._store, self._notifier, self._min_severity, now)
+        summary.notified, summary.notify_failed = delivery.sent, delivery.failed
 
         summary.report_sent = self._weekly_report(now)
 
@@ -217,6 +248,25 @@ class Runner:
                 done[incident.id] = a
                 summary.assessed += 1
         return done
+
+    def _source_sender(self) -> TextSender | None:
+        """Quellen-Meldungen gehen über denselben Push-Dienst wie die Vorfälle."""
+        send_text = getattr(self._notifier, "send_text", None)
+        return self._notifier if callable(send_text) else None  # type: ignore[return-value]
+
+    def _record_incomplete(self, names: list[str], now: datetime) -> None:
+        for name in names:
+            self._store.add_event(
+                Event(
+                    id=None,
+                    at=now,
+                    kind=EventKind.SOURCE,
+                    title=_("Daten von {name} unvollständig", name=name),
+                    detail=_("Seitenlimit erreicht – ältere Einträge fehlen"),
+                    tag="source_incomplete",
+                    subject=name,
+                )
+            )
 
     def _record_source_changes(self, errors: list[str], now: datetime) -> None:
         """Nur Wechsel in die Chronik: Quelle fällt aus bzw. ist wieder erreichbar."""
@@ -322,6 +372,7 @@ def build_runner(cfg: Config, store: Store) -> Runner:
         engine=Engine(store, dns_rules=dns_rules),
         disk_path=cfg.db_path.parent,
         blocker=firewall,
+        source_alert_after=timedelta(minutes=cfg.source_alert_minutes),
     )
 
 

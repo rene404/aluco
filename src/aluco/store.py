@@ -6,12 +6,13 @@ import json
 import sqlite3
 from collections.abc import Iterator
 from contextlib import contextmanager
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 from aluco.ai import Assessment
 from aluco.model import (
+    BEHAVIOUR_RULES,
     Device,
     Event,
     EventKind,
@@ -19,11 +20,12 @@ from aluco.model import (
     HistoryKind,
     Incident,
     IncidentStatus,
+    NotifyState,
     Severity,
     TrustLevel,
 )
 
-SCHEMA_VERSION = 9
+SCHEMA_VERSION = 11
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS devices (
@@ -238,9 +240,24 @@ CREATE TABLE IF NOT EXISTS agent_traffic (
 CREATE INDEX IF NOT EXISTS agent_traffic_hour ON agent_traffic(hour);
 """
 
+# v10: Push-Meldung je Vorfall (#110), damit auch Vorfälle aus Agent-Berichten gemeldet werden
+# und fehlgeschlagene Zustellungen im nächsten Lauf erneut versucht werden. Bestehende Vorfälle
+# gelten als übersprungen – nach dem Update kommt keine Welle alter Meldungen.
+_SCHEMA_V10 = """
+ALTER TABLE incidents ADD COLUMN notify TEXT NOT NULL DEFAULT 'skipped';
+ALTER TABLE incidents ADD COLUMN notified_at TEXT;
+CREATE INDEX IF NOT EXISTS incidents_notify_pending ON incidents(notify) WHERE notify = 'pending';
+"""
+
+# v11: Version des Laptop-Agents (#113) – Agenten vor v3 erheben Verbindungen und Datenmenge
+# ohne lokale Freigabe; das Dashboard weist darauf hin.
+_SCHEMA_V11 = """
+ALTER TABLE agents ADD COLUMN version TEXT;
+"""
+
 _MIGRATIONS = {
     1: _SCHEMA, 2: _SCHEMA_V2, 3: _SCHEMA_V3, 4: _SCHEMA_V4, 5: _SCHEMA_V5, 6: _SCHEMA_V6,
-    7: _SCHEMA_V7, 8: _SCHEMA_V8, 9: _SCHEMA_V9,
+    7: _SCHEMA_V7, 8: _SCHEMA_V8, 9: _SCHEMA_V9, 10: _SCHEMA_V10, 11: _SCHEMA_V11,
 }  # fmt: skip
 
 
@@ -260,6 +277,12 @@ def _ts(dt: datetime) -> str:
 
 def _dt(value: str) -> datetime:
     return datetime.fromisoformat(value)
+
+
+# Verteidigung in der Tiefe (#112): Verhaltens-Vorfälle von Firmengeräten nie ausliefern,
+# auch wenn beim Umstellen etwas übrig geblieben wäre. Nur feste Regelnamen, keine Eingaben.
+_BEHAVIOUR_LIST = ",".join(f"'{r}'" for r in sorted(BEHAVIOUR_RULES))
+_HIDE_COMPANY_BEHAVIOUR = f"NOT (rule IN ({_BEHAVIOUR_LIST}) AND device_mac IN (SELECT mac FROM devices WHERE trust = 'company'))"  # noqa: E501, S608
 
 
 class Store:
@@ -441,21 +464,26 @@ class Store:
         return [(r[0], r[1]) for r in rows]
 
     def device_domain_stats(
-        self, mac: str, since: datetime
+        self, mac: str, since: datetime, until: datetime | None = None
     ) -> list[tuple[str, datetime, int, int]]:
-        """(Hauptdomain, zuerst gesehen, Anfragen, blockiert) für ein Gerät, neueste zuerst."""
+        """(Hauptdomain, zuerst gesehen, Anfragen, blockiert) für ein Gerät, neueste zuerst.
+
+        Gezählt wird je **UTC-Tag**: alle Tage, die sich mit ``[since, until)`` überschneiden.
+        Endet der Zeitraum genau um 00:00 UTC, zählt der dann beginnende Tag nicht mit (#115).
+        """
+        last_day = day_key(until - timedelta(microseconds=1)) if until else "9999-12-31"
         rows = self._db.execute(
             """
             SELECT d.domain, d.first_seen,
                    coalesce(sum(s.total), 0), coalesce(sum(s.blocked), 0)
             FROM device_domains d
             LEFT JOIN domain_daily s
-                   ON s.mac = d.mac AND s.domain = d.domain AND s.day >= ?
+                   ON s.mac = d.mac AND s.domain = d.domain AND s.day >= ? AND s.day <= ?
             WHERE d.mac = ?
             GROUP BY d.domain, d.first_seen
             ORDER BY d.first_seen DESC, d.domain
             """,
-            (day_key(since), mac),
+            (day_key(since), last_day, mac),
         ).fetchall()
         return [(r[0], _dt(r[1]), r[2], r[3]) for r in rows]
 
@@ -517,7 +545,10 @@ class Store:
     # --- Vorfälle -----------------------------------------------------------------
 
     def incident_by_id(self, incident_id: int) -> Incident | None:
-        row = self._db.execute("SELECT * FROM incidents WHERE id = ?", (incident_id,)).fetchone()
+        row = self._db.execute(
+            f"SELECT * FROM incidents WHERE id = ? AND {_HIDE_COMPANY_BEHAVIOUR}",  # noqa: S608
+            (incident_id,),
+        ).fetchone()
         return _incident(row) if row else None
 
     def incident_by_fingerprint(self, fingerprint: str) -> Incident | None:
@@ -527,10 +558,10 @@ class Store:
         return _incident(row) if row else None
 
     def incidents(self, statuses: frozenset[IncidentStatus] | None = None) -> list[Incident]:
-        sql = "SELECT * FROM incidents"
+        sql = f"SELECT * FROM incidents WHERE {_HIDE_COMPANY_BEHAVIOUR}"  # noqa: S608
         params: tuple[str, ...] = ()
         if statuses:
-            sql += f" WHERE status IN ({','.join('?' * len(statuses))})"
+            sql += f" AND status IN ({','.join('?' * len(statuses))})"
             params = tuple(s.value for s in statuses)
         sql += " ORDER BY severity DESC, updated_at DESC"
         return [_incident(r) for r in self._db.execute(sql, params).fetchall()]
@@ -563,6 +594,27 @@ class Store:
             (*values, i.id),
         )
         return i
+
+    def set_notify(self, incident_id: int, state: NotifyState, at: datetime | None = None) -> None:
+        """Push-Status eines Vorfalls setzen; ``at`` nur beim Zustellen."""
+        self._db.execute(
+            "UPDATE incidents SET notify = ?, notified_at = ? WHERE id = ?",
+            (state.value, _ts(at) if at else None, incident_id),
+        )
+
+    def notify_state(self, incident_id: int) -> NotifyState | None:
+        row = self._db.execute(
+            "SELECT notify FROM incidents WHERE id = ?", (incident_id,)
+        ).fetchone()
+        return NotifyState(row[0]) if row else None
+
+    def pending_notifications(self) -> list[Incident]:
+        """Vorfälle, deren Push-Meldung noch aussteht – wichtigste und älteste zuerst."""
+        rows = self._db.execute(
+            "SELECT * FROM incidents WHERE notify = ? ORDER BY severity DESC, updated_at",
+            (NotifyState.PENDING.value,),
+        ).fetchall()
+        return [_incident(r) for r in rows]
 
     def delete_incidents(self, device_mac: str, rules: frozenset[str]) -> int:
         """Vorfälle eines Geräts zu bestimmten Regeln löschen (z. B. bei Firmengeräten)."""
@@ -692,12 +744,18 @@ class Store:
         return {r["device_mac"]: _agent(r) for r in rows}
 
     def update_agent_report(
-        self, mac: str, at: datetime, hostname: str | None, os: str | None, posture: dict
+        self,
+        mac: str,
+        at: datetime,
+        hostname: str | None,
+        os: str | None,
+        posture: dict,
+        version: str | None = None,
     ) -> None:
         self._db.execute(
-            "UPDATE agents SET last_report_at = ?, hostname = ?, os = ?, posture = ? "
-            "WHERE device_mac = ?",
-            (_ts(at), hostname, os, json.dumps(posture, sort_keys=True), mac),
+            "UPDATE agents SET last_report_at = ?, hostname = ?, os = ?, posture = ?, "
+            "version = ? WHERE device_mac = ?",
+            (_ts(at), hostname, os, json.dumps(posture, sort_keys=True), version, mac),
         )
 
     def delete_agent(self, mac: str) -> int:
@@ -977,6 +1035,7 @@ def _agent(r: sqlite3.Row) -> dict[str, object]:
         "os": r["os"],
         "posture": json.loads(r["posture"]),
         "learned": {k: _dt(v) for k, v in json.loads(r["learned"]).items()},
+        "version": r["version"],
     }
 
 

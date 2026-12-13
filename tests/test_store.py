@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from aluco.model import Device, Incident, IncidentStatus, Severity, TrustLevel
+from aluco.model import Device, Incident, IncidentStatus, NotifyState, Severity, TrustLevel
 from aluco.store import Store
 from tests.conftest import IP_A, IP_B, MAC_A, MAC_B, T0
 
@@ -102,3 +102,60 @@ def test_file_database_persists_and_rejects_newer_schema(tmp_path: Path) -> None
     s.close()
     with pytest.raises(RuntimeError, match="neuer"):
         Store(path)
+
+
+def test_migration_v10_marks_existing_incidents_as_skipped(tmp_path: Path) -> None:
+    """#110: nach dem Update keine Welle alter Meldungen."""
+    path = tmp_path / "old.db"
+    s = Store(path)
+    old = s.save_incident(
+        Incident(id=None, fingerprint="fp", rule="new_device", severity=Severity.HIGH,
+                 title="alt", status=IncidentStatus.NEW, created_at=T0, updated_at=T0)
+    )  # fmt: skip
+    s._db.execute("ALTER TABLE agents DROP COLUMN version")  # v11
+    s._db.execute("DROP INDEX incidents_notify_pending")
+    s._db.execute("ALTER TABLE incidents DROP COLUMN notified_at")
+    s._db.execute("ALTER TABLE incidents DROP COLUMN notify")
+    s._db.execute("PRAGMA user_version = 9")
+    s.close()
+    s = Store(path)
+    assert s.notify_state(old.id or 0) is NotifyState.SKIPPED
+    assert s.pending_notifications() == []
+    s.close()
+
+
+def _domain_counts(store: Store, since: datetime, until: datetime) -> dict[str, int]:
+    return {d: n for d, _, n, _ in store.device_domain_stats(MAC_A, since=since, until=until) if n}
+
+
+def test_domain_stats_respect_both_bounds_in_utc_days(store: Store) -> None:
+    """#115: eine Abfrage für den 10. liefert keine Domain vom 12. mehr."""
+    from datetime import UTC
+
+    store.save_device(Device(mac=MAC_A, first_seen=T0, last_seen=T0))
+    day = datetime(2026, 12, 10, 12, 0, tzinfo=UTC)
+    for offset, name in ((-1, "d09.example"), (0, "d10.example"), (1, "d11.example"),
+                         (2, "d12.example")):  # fmt: skip
+        at = day + timedelta(days=offset)
+        store.record_domain(MAC_A, name, at)
+        store.count_query(MAC_A, name, at, blocked=False)
+
+    # innerhalb eines UTC-Tages
+    assert set(_domain_counts(store, day - timedelta(hours=2), day + timedelta(hours=2))) == {
+        "d10.example"
+    }
+    # über zwei UTC-Tage: beide angeschnittenen Tage zählen
+    assert set(_domain_counts(store, day + timedelta(hours=8), day + timedelta(hours=16))) == {
+        "d10.example",
+        "d11.example",
+    }
+    # endet genau um 00:00 UTC: der dann beginnende Tag zählt nicht
+    midnight = datetime(2026, 12, 11, tzinfo=UTC)
+    assert set(_domain_counts(store, day, midnight)) == {"d10.example"}
+    # lokaler Tag (UTC+1): 10.12. 00:00–24:00 Berlin = 9.12. 23:00 – 10.12. 23:00 UTC
+    from zoneinfo import ZoneInfo
+
+    berlin = ZoneInfo("Europe/Berlin")
+    start = datetime(2026, 12, 10, tzinfo=berlin)
+    got = set(_domain_counts(store, start, start + timedelta(days=1)))
+    assert got == {"d09.example", "d10.example"}  # Rand vorne, aber nie der 12.

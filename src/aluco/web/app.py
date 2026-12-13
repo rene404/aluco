@@ -23,6 +23,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 from starlette.applications import Starlette
+from starlette.concurrency import run_in_threadpool
 from starlette.middleware import Middleware
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
@@ -50,13 +51,7 @@ from aluco.config import (
     db_path_from_env,
     firewall_settings_from_env,
 )
-from aluco.devices import (
-    DeviceNotFoundError,
-    set_name,
-    set_notes,
-    set_protected,
-    set_trust,
-)
+from aluco.devices import DeviceBlockedError, DeviceNotFoundError, update_device
 from aluco.incidents import ALLOWED_TRANSITIONS, IncidentService, TransitionError
 from aluco.model import (
     OPEN_STATUSES,
@@ -304,6 +299,9 @@ def create_app(
             open_incidents = s.incidents(OPEN_STATUSES)
             last_run_raw = s.cursor("runner:last_run")
             last_errors = [e for e in (s.cursor("runner:last_errors") or "").split("\n") if e]
+            last_incomplete = [
+                n for n in (s.cursor("runner:last_incomplete") or "").split("\n") if n
+            ]
             week = s.dns_hourly(since=now - timedelta(days=8))
             events = views.collapse_events(s.events(limit=500, kinds=kinds), limit=12)
             top = s.top_devices(since=day_ago)
@@ -354,6 +352,7 @@ def create_app(
             change=change,
             last_run=datetime.fromisoformat(last_run_raw) if last_run_raw else None,
             last_errors=last_errors,
+            last_incomplete=last_incomplete,
             chart=chart,
             rng=rng,
             events=events,
@@ -402,23 +401,33 @@ def create_app(
                 return PlainTextResponse(i18n._("Braucht die Firewall (Stufe 1)"), status_code=400)
             if form.get("confirm") != "ja":
                 return PlainTextResponse(i18n._("Trennen muss bestätigt werden"), status_code=400)
-        with store() as s:
-            try:
-                if new_status is IncidentStatus.DISCONNECTED:
-                    updated = disconnect(s, blocker, incident_id, note=note)  # type: ignore[arg-type]
-                else:
-                    with s.transaction():
-                        updated = IncidentService(s).transition(incident_id, new_status, note=note)
-            except KeyError:
-                return PlainTextResponse(i18n._("Vorfall nicht gefunden"), status_code=404)
-            except TransitionError as e:
-                return PlainTextResponse(str(e), status_code=409)
-            except (AdapterError, QuarantineError) as e:
-                return PlainTextResponse(
-                    i18n._("Trennen fehlgeschlagen: {error}", error=e), status_code=502
-                )
-            devices = {d.mac: d for d in s.devices()}
-            assessments = s.assessments()
+
+        def work() -> Response | tuple[Any, Any, Any]:
+            # Im Thread (#115): Trennen ruft die Firewall synchron auf. Store-Verbindung
+            # wird hier geöffnet – SQLite-Verbindungen bleiben in ihrem Thread.
+            with store() as s:
+                try:
+                    if new_status is IncidentStatus.DISCONNECTED:
+                        updated = disconnect(s, blocker, incident_id, note=note)  # type: ignore[arg-type]
+                    else:
+                        with s.transaction():
+                            updated = IncidentService(s).transition(
+                                incident_id, new_status, note=note
+                            )
+                except KeyError:
+                    return PlainTextResponse(i18n._("Vorfall nicht gefunden"), status_code=404)
+                except TransitionError as e:
+                    return PlainTextResponse(str(e), status_code=409)
+                except (AdapterError, QuarantineError) as e:
+                    return PlainTextResponse(
+                        i18n._("Trennen fehlgeschlagen: {error}", error=e), status_code=502
+                    )
+                return updated, {d.mac: d for d in s.devices()}, s.assessments()
+
+        outcome = await run_in_threadpool(work)
+        if isinstance(outcome, Response):
+            return outcome
+        updated, devices, assessments = outcome
         if is_htmx(request):
             return render(
                 request,
@@ -435,19 +444,30 @@ def create_app(
         if assessor is None:
             return PlainTextResponse(i18n._("KI-Vorbewertung ist nicht aktiviert"), status_code=400)
         incident_id = request.path_params["incident_id"]
-        error = ""
-        with store() as s:
-            try:
-                result = assess_incident(s, assessor, incident_id)  # schreibt nur am Ende
-                if result is None:
-                    error = i18n._("Firmengeräte werden nicht von der KI bewertet.")
-            except KeyError:
-                return PlainTextResponse(i18n._("Vorfall nicht gefunden"), status_code=404)
-            except AssessmentError as e:
-                error = str(e)
-            incident = s.incident_by_id(incident_id)
-            devices = {d.mac: d for d in s.devices()}
-            assessments = s.assessments()
+
+        def work() -> Response | tuple[Any, Any, Any, str]:
+            # Im Thread (#115): ein Modellaufruf dauert Sekunden und blockiert sonst alles.
+            error = ""
+            with store() as s:
+                try:
+                    result = assess_incident(s, assessor, incident_id)  # schreibt nur am Ende
+                    if result is None:
+                        error = i18n._("Firmengeräte werden nicht von der KI bewertet.")
+                except KeyError:
+                    return PlainTextResponse(i18n._("Vorfall nicht gefunden"), status_code=404)
+                except AssessmentError as e:
+                    error = str(e)
+                return (
+                    s.incident_by_id(incident_id),
+                    {d.mac: d for d in s.devices()},
+                    s.assessments(),
+                    error,
+                )
+
+        outcome = await run_in_threadpool(work)
+        if isinstance(outcome, Response):
+            return outcome
+        incident, devices, assessments, error = outcome
         if is_htmx(request):
             return render(
                 request,
@@ -594,14 +614,19 @@ def create_app(
             mac = normalize_mac(request.path_params["mac"])
         except ValueError:
             return PlainTextResponse(i18n._("Ungültige MAC-Adresse"), status_code=400)
-        with store() as s:
-            try:
-                release(s, blocker, mac)
-            except (AdapterError, QuarantineError) as e:
-                return PlainTextResponse(
-                    i18n._("Freigeben fehlgeschlagen: {error}", error=e), status_code=502
-                )
-        return RedirectResponse(f"/devices/{mac}?released=1", status_code=303)
+
+        def work() -> Response | None:
+            with store() as s:  # im Thread (#115): Firewall-Aufruf ist synchron
+                try:
+                    release(s, blocker, mac)  # type: ignore[arg-type]
+                except (AdapterError, QuarantineError) as e:
+                    return PlainTextResponse(
+                        i18n._("Freigeben fehlgeschlagen: {error}", error=e), status_code=502
+                    )
+            return None
+
+        failed = await run_in_threadpool(work)
+        return failed or RedirectResponse(f"/devices/{mac}?released=1", status_code=303)
 
     async def device_update(request: Request) -> Response:
         form = await request.form()
@@ -609,10 +634,16 @@ def create_app(
             mac = normalize_mac(request.path_params["mac"])
             trust = TrustLevel(str(form.get("trust", "")))
             with store() as s:
-                set_name(s, mac, str(form.get("name", ""))[:100])
-                set_protected(s, mac, form.get("protected") == "on")
-                set_notes(s, mac, str(form.get("notes", "")))
-                change = set_trust(s, mac, trust)
+                change = update_device(
+                    s,
+                    mac,
+                    name=str(form.get("name", "")),
+                    protected=form.get("protected") == "on",
+                    notes=str(form.get("notes", "")),
+                    trust=trust,
+                )
+        except DeviceBlockedError as e:
+            return PlainTextResponse(str(e), status_code=409)
         except (ValueError, DeviceNotFoundError) as e:
             return PlainTextResponse(str(e), status_code=400)
         target = f"/devices/{mac}?saved=1"

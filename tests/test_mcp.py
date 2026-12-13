@@ -108,6 +108,7 @@ async def test_device_and_activity(client: Client) -> None:
     act = await call(client, "device_activity", name_or_mac=MAC_A, hours=6)
     assert act["anfragen_gesamt"] == 4 and act["blockiert_gesamt"] == 1
     assert act["domains_an_diesen_tagen"][0]["domain"] == "streaming.example"
+    assert "UTC" in act["domains_aufloesung"] and "vor dem Start" in act["domains_aufloesung"]
 
 
 async def test_company_device_shows_no_behaviour(client: Client) -> None:

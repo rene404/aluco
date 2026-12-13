@@ -14,7 +14,7 @@ x-logging: &logging
 
 services:
   adguardhome:
-    image: adguard/adguardhome:v1.0.0@sha256:f00a586f0d1caa74f149340bfb225014960310488ffa838406b89256900a96c2
+    image: adguard/adguardhome:v1.0.1@sha256:53ab56791bd418ba6675f8a57ff48e4c24333cfe01dd522af9373d33527ce54d
     container_name: aluco-adguardhome
     # Host-Netz: AdGuard sieht die echte IP jedes Geräts (DNS-Protokoll pro Gerät).
     network_mode: host
@@ -74,6 +74,7 @@ services:
       ALUCO_REPORT: ${ALUCO_REPORT:-on}
       ALUCO_REPORT_WEEKDAY: ${ALUCO_REPORT_WEEKDAY:-so}
       ALUCO_REPORT_HOUR: ${ALUCO_REPORT_HOUR:-18}
+      ALUCO_SOURCE_ALERT_MINUTES: ${ALUCO_SOURCE_ALERT_MINUTES:-30}
       ALUCO_THREAT_FEEDS: ${ALUCO_THREAT_FEEDS:-}
       ALUCO_NRD_FEEDS: ${ALUCO_NRD_FEEDS:-}
       ALUCO_NRD_ALLOW: ${ALUCO_NRD_ALLOW:-}

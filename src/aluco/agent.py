@@ -79,6 +79,19 @@ def hash_token(token: str) -> str:
 # --- Bericht prüfen ---------------------------------------------------------------
 
 
+def agent_version(raw: Any) -> str | None:
+    """Versionsangabe des Agents ("3"), bereinigt; fehlt sie, ``None``."""
+    value = raw.get("agent_version") if isinstance(raw, dict) else None
+    if not isinstance(value, str | int):
+        return None
+    return clean_text(str(value), 10) or None
+
+
+def collects_without_consent(version: object) -> bool:
+    """Agent v2 erhebt Verbindungen und Datenmenge ohne lokale Freigabe (#113)."""
+    return version == "2"
+
+
 def validate_report(raw: Any) -> dict[str, list[dict[str, str]]]:
     """Nur bekannte Abschnitte; Listen von Zeilen mit kurzen, bereinigten Textwerten."""
     if not isinstance(raw, dict):
@@ -353,7 +366,9 @@ def process_report(
         system = report["system"][0] if report["system"] else {}
         os_row = report["os"][0] if report["os"] else {}
         os_text = " ".join(filter(None, [os_row.get("name"), os_row.get("version")])) or None
-        store.update_agent_report(mac, now, system.get("hostname"), os_text, state)
+        store.update_agent_report(
+            mac, now, system.get("hostname"), os_text, state, agent_version(raw)
+        )
         store.set_agent_learned(mac, learned)
         # nur "online", nicht "zuletzt gesehen": das bleibt die letzte Sichtung im Netz
         # (NetAlertX) – sonst ordnet die DNS-Auswertung einem abwesenden Laptop die Anfragen

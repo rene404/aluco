@@ -2,6 +2,31 @@
 
 Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions follow [SemVer](https://semver.org/).
 
+## [0.8.0] – 2026-12-13
+
+Stabilisation release from an external code review: push alerts for laptop agent incidents and failing data sources, complete cleanup for company devices, traffic opt-in on the Mac, quarantine checked against the firewall. **Database schema v11** (migrated automatically). **Update the laptop agent on every Mac** (see upgrade notes).
+
+### Added
+- **Push alerts for data sources** (#111): a rejected login (HTTP 401/403 – e.g. a changed NetAlertX token, which went unnoticed for days before) is pushed at once; an unreachable source after `ALUCO_SOURCE_ALERT_MINUTES` (default 30). One alert per outage and source, plus a quiet all-clear. Covers the device inventory, DNS and OPNsense.
+- **"Data incomplete" for AdGuard Home** (#111): after a long pause Aluco reads at most 10,000 queries back. If that does not reach its last position, the gap is now shown in the dashboard and timeline and pushed, instead of being skipped silently.
+
+### Changed
+- **AdGuard Home v1.0.1** (from v1.0.0).
+- Python dependencies (`uvicorn` 0.55.0, `anthropic` 2.17.0) and the `setup-uv` CI action updated.
+
+### Fixed
+- **Laptop agent incidents were never pushed** (#110): incidents from agent reports (firewall off, new autostart entry, large upload, …) only appeared in the dashboard. Every new or reopened incident is now queued for a push notification, whichever way it was created, and delivered by the next run.
+- **Company device: incomplete cleanup** (#112): marking a device as company only deleted "new domain" incidents. Incidents of malicious and newly registered domains and all laptop agent incidents stayed – with domains, programs and paths – and were still shown in the dashboard and MCP. Every rule now declares centrally whether it holds behaviour data; all of them are deleted on the switch, and such incidents of company devices are never served even if one were left over.
+- **Traffic opt-in now starts on the Mac** (#113): the laptop agent (version 3) only queries outgoing connections and data volume when installed with `sudo agent/install.sh --traffic …`. Before, agent version 2 collected and sent them on every run and only the server discarded them. `ALUCO_AGENT_TRAFFIC=true` stays as a second switch on the server. The device page flags laptops still running agent version 2. **Database schema v11** (agent version).
+- **Quarantine out of step with the firewall** (#114): a block removed by hand in OPNsense stayed "disconnected" in Aluco unnoticed; a later IP change even blocked the new IP again. Aluco now checks the alias every run, reports a missing entry once (timeline + push without device name) and never restores it by itself. The IP follow-up also skipped the protection check: a disconnected device that was protected afterwards got its new IP blocked. Protecting a disconnected device or marking it as company device is now refused ("release first") in the dashboard and CLI, without saving the rest of the form; existing cases are reported and not moved.
+- **MCP `device_activity` returned domains outside the window** (#115): the domain part had no upper bound – a question about 10 December also listed a domain from 12 December. Domain counts now cover the UTC days that overlap the window, and the answer says so ("daily values, UTC – may include queries before the start and after the end").
+- **Slow AI or firewall calls blocked the dashboard** (#115): "AI assessment", "Disconnect" and "Release" ran synchronously in the web server's event loop, so every other request – including agent reports and the health check – waited. They now run in a worker thread.
+- **Failed push notifications were lost:** an alert now counts as delivered only when ntfy confirms it; otherwise it is retried on the next run.
+
+### Upgrade notes
+- **Update the agent on every Mac** (`sudo agent/install.sh <URL> <TOKEN>`, add `--traffic` only if wanted). Agents of version 2 keep collecting connections and data volume until they are updated.
+- Existing incidents are marked as already handled during the migration – there is no wave of old notifications after the update.
+
 ## [0.7.0] – 2026-12-10
 
 Data volume per program on laptops, Raspberry Pi installation and backup fixes for Linux servers. **Database schema v9** (migrated automatically).
@@ -193,6 +218,7 @@ First version: software for **stage 0** (inventory + DNS log without rebuilding 
 - Dashboard without built-in HTTPS – a reverse proxy with TLS is recommended.
 - NetAlertX scan and continuous operation on the Raspberry Pi not yet tested.
 
+[0.8.0]: https://github.com/rene404/aluco/releases/tag/v0.8.0
 [0.7.0]: https://github.com/rene404/aluco/releases/tag/v0.7.0
 [0.6.0]: https://github.com/rene404/aluco/releases/tag/v0.6.0
 [0.5.2]: https://github.com/rene404/aluco/releases/tag/v0.5.2

@@ -102,3 +102,108 @@ def test_cli_missing_database(
     monkeypatch.setenv("ALUCO_DB_PATH", str(tmp_path / "fehlt.db"))
     assert main(["device", "list"]) == 2
     assert "Keine Datenbank" in capsys.readouterr().err
+
+
+# --- #112: Firmengerät – alle Verhaltensdaten weg ------------------------------------
+
+SECRETS = ("intranet.secret.example", "/Applications/Spy.app", "spyd", "203.0.113.7")
+
+
+def test_every_rule_declares_whether_it_holds_behaviour() -> None:
+    """Neue Regel ohne Eintrag in RULE_HOLDS_BEHAVIOUR → Test schlägt fehl."""
+    import inspect
+
+    from aluco import rules
+    from aluco.agent import POSTURE_CHECKS
+    from aluco.ai import RULE_NAME
+    from aluco.model import RULE_HOLDS_BEHAVIOUR
+
+    emitted = {
+        cls.name
+        for _, cls in inspect.getmembers(rules, inspect.isclass)
+        if isinstance(getattr(cls, "name", None), str)
+    }
+    emitted |= {"agent_port", "agent_autostart", "agent_login", "agent_upload"}
+    emitted |= {"agent_posture"} if POSTURE_CHECKS else set()
+    assert emitted <= set(RULE_NAME)
+    assert set(RULE_NAME) == set(RULE_HOLDS_BEHAVIOUR)
+
+
+def _laptop_with_everything(store: Store) -> None:
+    """Gerät mit je einem Vorfall pro Verhaltensregel und Daten in allen Tabellen."""
+    from aluco.agent import hash_token
+    from aluco.ai import Assessment
+    from aluco.incidents import IncidentService
+    from aluco.model import RULE_HOLDS_BEHAVIOUR, Event, EventKind, Finding, Severity
+
+    store.save_device(Device(mac=MAC_A, first_seen=T0, last_seen=T0, ip=IP_A, name="Laptop"))
+    service = IncidentService(store)
+    service.ingest(
+        Finding(rule="new_device", severity=Severity.LOW, title="Neues Gerät", device_mac=MAC_A),
+        at=T0,
+    )
+    for rule, holds in RULE_HOLDS_BEHAVIOUR.items():
+        if not holds:
+            continue
+        incident = service.ingest(
+            Finding(
+                rule=rule,
+                severity=Severity.MEDIUM,
+                title=f"{rule}: {SECRETS[0]} {SECRETS[1]}",
+                device_mac=MAC_A,
+                key=rule,
+                details={"domain": SECRETS[0], "program": SECRETS[2], "remote": SECRETS[3]},
+            ),
+            at=T0,
+        )
+        store.add_event(
+            Event(id=None, at=T0, kind=EventKind.INCIDENT, title=incident.title, device_mac=MAC_A)
+        )
+        store.save_assessment(
+            Assessment(
+                incident_id=incident.id or 0, created_at=T0, model="m", verdict="beobachten",
+                risk="mittel", action="pruefen", summary=f"fragt {SECRETS[0]} an",
+            )
+        )  # fmt: skip
+    store.record_domain(MAC_A, SECRETS[0], T0)
+    store.count_query(MAC_A, SECRETS[0], T0, blocked=False)
+    store.add_agent(MAC_A, hash_token("x" * 30), T0)
+    store.upsert_host_item(MAC_A, "autostart", SECRETS[1], {"path": SECRETS[1]}, T0)
+    store.record_connection(MAC_A, SECRETS[2], SECRETS[3], 443, "tcp", T0)
+    store.add_traffic(MAC_A, T0, SECRETS[2], 10, 20)
+
+
+def test_company_switch_leaves_no_behaviour_data(store: Store) -> None:
+    _laptop_with_everything(store)
+    dump = "\n".join(store._db.iterdump())
+    assert all(s in dump for s in SECRETS)  # Testdaten sind wirklich angekommen
+
+    change = set_trust(store, MAC_A, TrustLevel.COMPANY)
+
+    dump = "\n".join(store._db.iterdump())
+    leftovers = [s for s in SECRETS if s in dump]
+    assert leftovers == [], f"nach dem Umstellen noch in der Datenbank: {leftovers}"
+    assert [i.rule for i in store.incidents()] == ["new_device"]
+    assert change.incidents_deleted == 8  # alle Verhaltensregeln, new_device bleibt
+
+
+def test_company_behaviour_incidents_are_never_served(store: Store) -> None:
+    """Verteidigung in der Tiefe: Rest-Vorfälle eines Firmengeräts bleiben unsichtbar."""
+    from aluco.model import Incident, IncidentStatus, Severity
+
+    store.save_device(
+        Device(mac=MAC_A, first_seen=T0, last_seen=T0, trust=TrustLevel.COMPANY, name="Firma")
+    )
+    leaked = store.save_incident(
+        Incident(id=None, fingerprint="leak", rule="bad_domain", severity=Severity.HIGH,
+                 title=SECRETS[0], status=IncidentStatus.NEW, created_at=T0, updated_at=T0,
+                 device_mac=MAC_A)
+    )  # fmt: skip
+    kept = store.save_incident(
+        Incident(id=None, fingerprint="dev", rule="new_device", severity=Severity.LOW,
+                 title="Neues Gerät", status=IncidentStatus.NEW, created_at=T0, updated_at=T0,
+                 device_mac=MAC_A)
+    )  # fmt: skip
+    assert [i.id for i in store.incidents()] == [kept.id]
+    assert store.incident_by_id(leaked.id or 0) is None
+    assert store.incident_by_id(kept.id or 0) is not None

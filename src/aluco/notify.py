@@ -6,11 +6,13 @@ import logging
 import urllib.error
 import urllib.request
 from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import datetime
 from typing import Protocol
 
 from aluco.ai import Assessment
 from aluco.i18n import _
-from aluco.model import Incident, Severity
+from aluco.model import Incident, NotifyState, Severity
 
 log = logging.getLogger(__name__)
 
@@ -100,24 +102,48 @@ class NtfyNotifier:
         self._post(self._url, body.encode(), headers)
 
 
-def notify_all(
-    notifier: Notifier,
-    incidents: list[Incident],
-    min_severity: Severity,
-    assessments: dict[int, Assessment] | None = None,
-) -> tuple[int, int]:
-    """Meldet Vorfälle ab ``min_severity``. Fehler beim Senden stoppen den Lauf nicht.
+class PendingStore(Protocol):
+    def pending_notifications(self) -> list[Incident]: ...
+    def assessment(self, incident_id: int) -> Assessment | None: ...
+    def set_notify(
+        self, incident_id: int, state: NotifyState, at: datetime | None = None
+    ) -> None: ...
 
-    Liefert (gesendet, fehlgeschlagen).
+
+@dataclass(slots=True)
+class Delivery:
+    sent: int = 0
+    failed: int = 0
+    skipped: int = 0
+
+
+def deliver_pending(
+    store: PendingStore,
+    notifier: Notifier | None,
+    min_severity: Severity,
+    now: datetime,
+) -> Delivery:
+    """Vorgemerkte Push-Meldungen zustellen (#110) – egal, woher der Vorfall stammt.
+
+    Zugestellt gilt erst, wenn der Push-Dienst den Empfang bestätigt hat; ein Fehler lässt
+    die Meldung für den nächsten Lauf offen. Übersprungen werden Vorfälle unter der
+    Meldeschwelle, inzwischen geschlossene und alle, solange kein Push-Dienst eingerichtet
+    ist. Eine vorhandene KI-Einschätzung wird mitgeschickt, ist aber nie Voraussetzung.
     """
-    sent = failed = 0
-    for incident in incidents:
-        if incident.severity < min_severity:
+    result = Delivery()
+    for incident in store.pending_notifications():
+        if incident.id is None:
+            continue
+        if notifier is None or incident.severity < min_severity or not incident.is_open:
+            store.set_notify(incident.id, NotifyState.SKIPPED)
+            result.skipped += 1
             continue
         try:
-            notifier.send(incident, (assessments or {}).get(incident.id or -1))
-            sent += 1
+            notifier.send(incident, store.assessment(incident.id))
         except (urllib.error.URLError, TimeoutError, OSError, ValueError) as e:
-            failed += 1
+            result.failed += 1
             log.warning("Meldung für Vorfall %s fehlgeschlagen: %s", incident.id, e)
-    return sent, failed
+            continue
+        store.set_notify(incident.id, NotifyState.SENT, now)
+        result.sent += 1
+    return result

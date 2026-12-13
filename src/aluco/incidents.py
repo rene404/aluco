@@ -4,6 +4,7 @@
   zählen beim bestehenden hoch.
 - "Ignorieren" ist dauerhaft: ein ignorierter Befund meldet sich nicht wieder.
 - Ein erledigter Vorfall wird wieder geöffnet, wenn der Befund erneut auftritt.
+- Neue und wieder geöffnete Vorfälle werden für die Push-Meldung vorgemerkt.
 - "Getrennt" ist nur für Geräte erlaubt, die getrennt werden dürfen (Schutzliste,
   Firmengeräte).
 """
@@ -25,6 +26,7 @@ from aluco.model import (
     HistoryKind,
     Incident,
     IncidentStatus,
+    NotifyState,
     utcnow,
 )
 
@@ -59,6 +61,9 @@ class IncidentStore(Protocol):
     def add_event(self, event: Event) -> None: ...
     def add_history(self, entry: HistoryEntry) -> None: ...
     def assessment(self, incident_id: int) -> Assessment | None: ...
+    def set_notify(
+        self, incident_id: int, state: NotifyState, at: datetime | None = None
+    ) -> None: ...
 
 
 class IncidentService:
@@ -85,6 +90,7 @@ class IncidentService:
             )
             saved = self._store.save_incident(incident)
             self._log(saved, HistoryKind.OPENED, now)
+            self._queue_notification(saved)
             return saved
 
         status = existing.status
@@ -101,7 +107,17 @@ class IncidentService:
         saved = self._store.save_incident(updated)
         if existing.status is IncidentStatus.RESOLVED:
             self._log(saved, HistoryKind.REOPENED, now)
+            self._queue_notification(saved)
         return saved
+
+    def _queue_notification(self, incident: Incident) -> None:
+        """Neu oder wieder geöffnet → genau eine Push-Meldung vormerken (#110).
+
+        Hier statt im Runner, damit jeder Weg zum Vorfall gemeldet wird – auch Agent-Berichte,
+        die der Webdienst direkt verarbeitet. Zugestellt wird im nächsten Runner-Lauf.
+        """
+        if incident.id is not None:
+            self._store.set_notify(incident.id, NotifyState.PENDING)
 
     def transition(
         self,

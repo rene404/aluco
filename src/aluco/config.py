@@ -226,6 +226,7 @@ class Config:
     report_enabled: bool = True  # Wochenbericht über ntfy (nur mit NTFY_URL)
     report_weekday: int = 6  # Montag = 0 … Sonntag = 6
     report_hour: int = 18
+    source_alert_minutes: int = 30  # Quelle nicht erreichbar → Push nach so vielen Minuten
     timezone: str = "UTC"
     language: str = "de"  # ALUCO_LANGUAGE: de | en (Wochenbericht, später auch Meldungen)
 
@@ -277,6 +278,7 @@ class Config:
             report_enabled=(opt("ALUCO_REPORT") or "on").lower() not in {"off", "false", "0", "no"},
             report_weekday=_weekday(opt("ALUCO_REPORT_WEEKDAY")),
             report_hour=integer("ALUCO_REPORT_HOUR", 18, 0),
+            source_alert_minutes=integer("ALUCO_SOURCE_ALERT_MINUTES", 30, 5),
             timezone=_timezone(opt("TZ")),
             language=_language(opt("ALUCO_LANGUAGE")),
         )

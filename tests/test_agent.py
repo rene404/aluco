@@ -384,6 +384,10 @@ def test_migration_v8_marks_kinds_with_items_as_learned(tmp_path: Path) -> None:
     s.save_device(Device(mac=MAC_A, first_seen=T0, last_seen=T0, name="Laptop"))
     s.add_agent(MAC_A, hash_token("x" * 30), T0)
     process_report(s, MAC_A, report(autostart=[]), now=T0)
+    s._db.execute("ALTER TABLE agents DROP COLUMN version")  # v11
+    s._db.execute("DROP INDEX incidents_notify_pending")  # v10
+    s._db.execute("ALTER TABLE incidents DROP COLUMN notified_at")
+    s._db.execute("ALTER TABLE incidents DROP COLUMN notify")
     s._db.execute("ALTER TABLE agents DROP COLUMN counters")  # v9
     s._db.execute("ALTER TABLE agents DROP COLUMN learned")
     s._db.execute("PRAGMA user_version = 7")
@@ -391,3 +395,20 @@ def test_migration_v8_marks_kinds_with_items_as_learned(tmp_path: Path) -> None:
     s = Store(path)
     assert s.agent(MAC_A)["learned"] == {"port": T0, "login": T0}  # type: ignore[index]
     s.close()
+
+
+def test_agent_version_is_stored_and_v2_is_flagged(api: tuple[TestClient, str, Path]) -> None:
+    """#113: Agenten v2 erheben Datenverkehr ohne lokale Freigabe – das Dashboard sagt es."""
+    client, token, path = api
+    auth = {"Authorization": f"Bearer {token}"}
+    client.post("/api/agent/report", json=report(agent_version="2"), headers=auth)
+    s = Store(path)
+    assert s.agent(MAC_A)["version"] == "2"  # type: ignore[index]
+    s.close()
+    client.post("/login", data={"password": "x" * 12}, headers={"Origin": "http://testserver"})
+    assert "ohne Freigabe auf dem Mac" in client.get(f"/devices/{MAC_A}").text
+
+    s = Store(path)
+    s.update_agent_report(MAC_A, T0, "mac-anna.local", None, {}, version="3")
+    s.close()
+    assert "ohne Freigabe auf dem Mac" not in client.get(f"/devices/{MAC_A}").text

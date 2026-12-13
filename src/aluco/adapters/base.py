@@ -32,7 +32,15 @@ class DeviceSource(Protocol):
 
 
 class AdapterError(RuntimeError):
-    """Datenquelle nicht erreichbar oder unerwartete Antwort."""
+    """Datenquelle nicht erreichbar oder unerwartete Antwort.
+
+    ``auth=True``: die Quelle antwortet, lehnt aber die Anmeldung ab (HTTP 401/403) –
+    z. B. ein geänderter Token. Wird sofort gemeldet, nicht erst nach einer Wartezeit (#111).
+    """
+
+    def __init__(self, message: str, *, auth: bool = False) -> None:
+        super().__init__(message)
+        self.auth = auth
 
 
 # (Methode, Pfad, Query-Parameter) → geparstes JSON. Austauschbar für Tests.
@@ -69,6 +77,6 @@ class HttpJsonClient:
             with urllib.request.urlopen(req, timeout=self.timeout) as resp:  # noqa: S310
                 return json.load(resp)
         except urllib.error.HTTPError as e:
-            raise AdapterError(f"{method} {path}: HTTP {e.code}") from e
+            raise AdapterError(f"{method} {path}: HTTP {e.code}", auth=e.code in (401, 403)) from e
         except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as e:
             raise AdapterError(f"{method} {path}: {e}") from e

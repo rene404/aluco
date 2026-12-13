@@ -147,3 +147,92 @@ def test_runner_reports_low_disk(
     summary = Runner(store, [], [], disk_path=tmp_path).run_once(now=T0)
     assert summary.errors == ["speicher: nur noch 0.3 GB frei (1%)"]
     assert store.events()[0].title == "Speicherplatz knapp"
+
+
+class FlakyInbox(Inbox):
+    def __init__(self) -> None:
+        super().__init__()
+        self.fail = False
+
+    def send(self, incident: Incident, assessment: object = None) -> None:
+        if self.fail:
+            raise OSError("ntfy offline")
+        super().send(incident, assessment)
+
+
+def test_agent_incident_is_pushed_by_next_run(store: Store) -> None:
+    """#110: Vorfälle aus Agent-Berichten (vom Webdienst angelegt) werden gemeldet."""
+    from aluco.agent import hash_token, process_report
+    from tests.test_agent import REPORT, report
+
+    devices = Devices(DeviceSighting(mac=MAC_A, at=T0, ip=IP_A))
+    inbox = FlakyInbox()
+    runner = Runner(store, [devices], [], notifier=inbox)
+    runner.run_once(now=T0)  # Inventar lernen
+    store.add_agent(MAC_A, hash_token("x" * 30), T0)
+    process_report(store, MAC_A, REPORT, now=T0)  # erster Bericht lernt
+    process_report(store, MAC_A, report(firewall=[{"global_state": "0"}]), now=T0)
+
+    inbox.fail = True
+    failed = runner.run_once(now=T0 + timedelta(minutes=5))
+    assert (failed.notified, failed.notify_failed) == (0, 1)
+
+    inbox.fail = False
+    ok = runner.run_once(now=T0 + timedelta(minutes=10))
+    assert ok.notified == 1
+    assert [i.rule for i in inbox.sent] == ["agent_posture"]
+    assert runner.run_once(now=T0 + timedelta(minutes=15)).notified == 0
+
+
+class Phone(Inbox):
+    def __init__(self) -> None:
+        super().__init__()
+        self.texts: list[str] = []
+
+    def send_text(self, title: str, body: str, priority: str = "2") -> None:
+        self.texts.append(title)
+
+
+def test_rejected_login_is_pushed_and_shown(store: Store) -> None:
+    """#111: ein falscher Token blieb neun Tage unbemerkt – jetzt kommt sofort eine Meldung."""
+
+    class Rejecting(Devices):
+        def fetch_sightings(self) -> list[DeviceSighting]:
+            raise AdapterError("GET /devices: HTTP 403", auth=True)
+
+    phone = Phone()
+    runner = Runner(store, [Rejecting()], [], notifier=phone)
+    summary = runner.run_once(now=T0)
+    runner.run_once(now=T0 + timedelta(minutes=5))
+    assert phone.texts == ["Aluco: devices lehnt die Anmeldung ab"]
+    assert "Anmeldung abgelehnt" in summary.errors[0]
+    assert store.events(limit=5)[0].tag == "source_down"
+
+
+def test_incomplete_dns_is_recorded_separately(store: Store) -> None:
+    class Partial(Dns):
+        incomplete = True
+
+    phone = Phone()
+    runner = Runner(store, [], [Partial()], notifier=phone)
+    summary = runner.run_once(now=T0)
+    assert summary.errors == []
+    assert store.cursor("runner:last_incomplete") == "dns"
+    assert store.events(limit=5)[0].tag == "source_incomplete"
+    assert phone.texts == ["Aluco: Daten von dns unvollständig"]
+
+
+def test_block_drift_is_pushed_without_device_name(store: Store) -> None:
+    """#114: Abweichung bei einer Sperre → eine Push-Meldung ohne Gerätenamen."""
+    from aluco.quarantine import disconnect
+    from tests.test_opnsense import FakeBlocker, _incident_for
+
+    blocker = FakeBlocker()
+    disconnect(store, blocker, _incident_for(store, name="Kinderzimmer-TV"))
+    blocker.ips.clear()
+    phone = Phone()
+    runner = Runner(store, [], [], notifier=phone, blocker=blocker)
+    runner.run_once(now=T0)
+    runner.run_once(now=T0 + timedelta(minutes=5))
+    assert phone.texts == ["Aluco: Abweichung bei einer Gerätesperre"]
+    assert "Kinderzimmer" not in phone.texts[0]
