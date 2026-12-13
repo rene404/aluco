@@ -25,7 +25,7 @@ from aluco.model import (
     TrustLevel,
 )
 
-SCHEMA_VERSION = 10
+SCHEMA_VERSION = 11
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS devices (
@@ -249,9 +249,15 @@ ALTER TABLE incidents ADD COLUMN notified_at TEXT;
 CREATE INDEX IF NOT EXISTS incidents_notify_pending ON incidents(notify) WHERE notify = 'pending';
 """
 
+# v11: Version des Laptop-Agents (#113) – Agenten vor v3 erheben Verbindungen und Datenmenge
+# ohne lokale Freigabe; das Dashboard weist darauf hin.
+_SCHEMA_V11 = """
+ALTER TABLE agents ADD COLUMN version TEXT;
+"""
+
 _MIGRATIONS = {
     1: _SCHEMA, 2: _SCHEMA_V2, 3: _SCHEMA_V3, 4: _SCHEMA_V4, 5: _SCHEMA_V5, 6: _SCHEMA_V6,
-    7: _SCHEMA_V7, 8: _SCHEMA_V8, 9: _SCHEMA_V9, 10: _SCHEMA_V10,
+    7: _SCHEMA_V7, 8: _SCHEMA_V8, 9: _SCHEMA_V9, 10: _SCHEMA_V10, 11: _SCHEMA_V11,
 }  # fmt: skip
 
 
@@ -733,12 +739,18 @@ class Store:
         return {r["device_mac"]: _agent(r) for r in rows}
 
     def update_agent_report(
-        self, mac: str, at: datetime, hostname: str | None, os: str | None, posture: dict
+        self,
+        mac: str,
+        at: datetime,
+        hostname: str | None,
+        os: str | None,
+        posture: dict,
+        version: str | None = None,
     ) -> None:
         self._db.execute(
-            "UPDATE agents SET last_report_at = ?, hostname = ?, os = ?, posture = ? "
-            "WHERE device_mac = ?",
-            (_ts(at), hostname, os, json.dumps(posture, sort_keys=True), mac),
+            "UPDATE agents SET last_report_at = ?, hostname = ?, os = ?, posture = ?, "
+            "version = ? WHERE device_mac = ?",
+            (_ts(at), hostname, os, json.dumps(posture, sort_keys=True), version, mac),
         )
 
     def delete_agent(self, mac: str) -> int:
@@ -1018,6 +1030,7 @@ def _agent(r: sqlite3.Row) -> dict[str, object]:
         "os": r["os"],
         "posture": json.loads(r["posture"]),
         "learned": {k: _dt(v) for k, v in json.loads(r["learned"]).items()},
+        "version": r["version"],
     }
 
 

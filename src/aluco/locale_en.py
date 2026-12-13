@@ -319,6 +319,7 @@ EN: dict[str, str] = {
     "Hostname": "Hostname",
     "Laptop": "Laptop",
     "Agent-Bericht {when}": "Agent report {when}",
+    "Dieser Agent (Version 2) erhebt Verbindungen und Datenmenge ohne Freigabe auf dem Mac. Bitte auf dem Mac aktualisieren: sudo agent/install.sh – mit --traffic nur, wenn das gewünscht ist.": "This agent (version 2) collects connections and data volume without consent on the Mac. Please update it on the Mac: sudo agent/install.sh – with --traffic only if that is wanted.",
     "Agent eingerichtet, noch kein Bericht": "Agent set up, no report yet",
     "FileVault": "FileVault",
     "Firewall": "Firewall",

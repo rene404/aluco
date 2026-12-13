@@ -4,6 +4,8 @@
 # Konfiguration: /usr/local/etc/aluco-agent.conf (nur root lesbar)
 #   ALUCO_URL=http://192.0.2.2:8088
 #   ALUCO_TOKEN=…            (aus: aluco agent add <Gerät>)
+#   ALUCO_TRAFFIC=1          (optional, #113: Verbindungen und Datenmenge erheben –
+#                             ohne diese Zeile fragt der Agent beides gar nicht erst ab)
 set -euo pipefail
 
 CONF="${ALUCO_AGENT_CONF:-/usr/local/etc/aluco-agent.conf}"
@@ -13,12 +15,13 @@ CONF="${ALUCO_AGENT_CONF:-/usr/local/etc/aluco-agent.conf}"
 ALUCO_URL=$(sed -n 's/^ALUCO_URL=//p' "$CONF" | head -1)
 ALUCO_TOKEN=$(sed -n 's/^ALUCO_TOKEN=//p' "$CONF" | head -1)
 ALUCO_CACERT=$(sed -n 's/^ALUCO_CACERT=//p' "$CONF" | head -1)  # optional, für HTTPS mit eigener CA
+ALUCO_TRAFFIC=$(sed -n 's/^ALUCO_TRAFFIC=//p' "$CONF" | head -1)
 url_re='^https?://[][A-Za-z0-9.:_-]+$'  # "]" zuerst in der Klasse = wörtlich
 [[ "$ALUCO_URL" =~ $url_re ]] || { echo "aluco-agent: ALUCO_URL ungültig" >&2; exit 2; }
 [[ "$ALUCO_TOKEN" =~ ^[A-Za-z0-9_-]{20,100}$ ]] || { echo "aluco-agent: ALUCO_TOKEN ungültig" >&2; exit 2; }
 
 OSQ=""
-for candidate in /usr/local/bin/osqueryi /opt/osquery/lib/osquery.app/Contents/MacOS/osqueryd; do
+for candidate in "${ALUCO_OSQUERY:-/nonexistent}" /usr/local/bin/osqueryi /opt/osquery/lib/osquery.app/Contents/MacOS/osqueryd; do
   [[ -x "$candidate" ]] && OSQ="$candidate" && break
 done
 [[ -n "$OSQ" ]] || { echo "aluco-agent: osquery nicht gefunden" >&2; exit 2; }
@@ -52,12 +55,12 @@ traffic() {  # nettop: Bytes ein/aus je Prozess seit Prozessstart → JSON-Liste
     END { if (n) printf "]"; else printf "[]" }' || printf '[]'
 }
 
-tmp=$(mktemp -t aluco-agent)
+tmp=$(mktemp "${TMPDIR:-/tmp}/aluco-agent.XXXXXX")
 chmod 600 "$tmp"
 trap 'rm -f "$tmp"' EXIT
 
 {
-  printf '{"agent_version":"2"'
+  printf '{"agent_version":"3"'
   printf ',"system":%s' "$(q "SELECT hostname, computer_name, hardware_model FROM system_info;")"
   printf ',"os":%s' "$(q "SELECT name, version FROM os_version;")"
   printf ',"listening_ports":%s' "$(q "SELECT DISTINCT lp.port, lp.protocol, lp.address, p.name, p.path FROM listening_ports lp LEFT JOIN processes p USING (pid) WHERE lp.port != 0;")"
@@ -67,9 +70,12 @@ trap 'rm -f "$tmp"' EXIT
   printf ',"filevault":%s' "$(q "SELECT de.encrypted FROM mounts m JOIN disk_encryption de ON de.name = m.device WHERE m.path = '/System/Volumes/Data';")"
   printf ',"gatekeeper":%s' "$(q "SELECT assessments_enabled FROM gatekeeper;")"
   printf ',"sip":%s' "$(q "SELECT enabled FROM sip_config WHERE config_flag = 'sip';")"
-  # #75 – Aluco speichert beides nur mit ALUCO_AGENT_TRAFFIC=true
-  printf ',"connections":%s' "$(q "SELECT DISTINCT p.name, s.protocol, s.remote_address, s.remote_port FROM process_open_sockets s LEFT JOIN processes p USING (pid) WHERE s.family IN (2, 10) AND s.remote_port != 0 AND s.remote_address NOT IN ('', '127.0.0.1', '::1') AND s.local_port NOT IN (SELECT port FROM listening_ports) LIMIT 2000;")"
-  printf ',"traffic":%s' "$(traffic)"
+  # #75/#113 – nur mit lokaler Freigabe (ALUCO_TRAFFIC=1) erheben; Aluco speichert beides
+  # zusätzlich nur mit ALUCO_AGENT_TRAFFIC=true.
+  if [[ "$ALUCO_TRAFFIC" == "1" ]]; then
+    printf ',"connections":%s' "$(q "SELECT DISTINCT p.name, s.protocol, s.remote_address, s.remote_port FROM process_open_sockets s LEFT JOIN processes p USING (pid) WHERE s.family IN (2, 10) AND s.remote_port != 0 AND s.remote_address NOT IN ('', '127.0.0.1', '::1') AND s.local_port NOT IN (SELECT port FROM listening_ports) LIMIT 2000;")"
+    printf ',"traffic":%s' "$(traffic)"
+  fi
   printf '}'
 } > "$tmp"
 

@@ -30,7 +30,12 @@ macOS services do not all open their ports at once, and many programs use random
 
 ### Outgoing connections and data volume (opt-in)
 
-With `ALUCO_AGENT_TRAFFIC=true`, Aluco also stores what the laptop sends out – at home and away, as long as the agent can reach Aluco:
+Two switches, both off by default:
+
+1. **On the Mac:** install the agent with `sudo agent/install.sh --traffic <URL> <TOKEN>`. Only then does the agent query connections and data volume at all – without it, neither `process_open_sockets` nor `nettop` runs and nothing leaves the Mac. Running `install.sh` again without `--traffic` turns it off.
+2. **On the server:** `ALUCO_AGENT_TRAFFIC=true`. Without it, Aluco discards whatever an agent sends.
+
+With both, Aluco also stores what the laptop sends out – at home and away, as long as the agent can reach Aluco:
 
 - **Connections:** which program talks to which address and port (osquery `process_open_sockets`). Stored aggregated per program, address, port and protocol with first/last seen – not every single connection. Loopback, link-local and multicast addresses are skipped, as are connections to the laptop's own open ports. This is a snapshot every 10 minutes: short connections in between are missed.
 - **Data volume:** bytes received and sent per program and hour (macOS `nettop`). nettop counts since each process started; Aluco computes the difference to the previous report. The first report, and any report more than 30 minutes after the previous one (laptop asleep or away without a connection to Aluco), only sets a new starting point – otherwise the traffic of many hours would be counted as one. nettop shortens program names to 15 characters, so they can differ slightly from the connection list. nettop only sees processes that are still running at report time: a program that sends data and exits within the 10 minutes in between is missed.
@@ -38,7 +43,7 @@ With `ALUCO_AGENT_TRAFFIC=true`, Aluco also stores what the laptop sends out –
 
 The device detail shows a **Traffic** section with the top programs and the connections of the last 24 hours; destinations first seen within 24 hours are marked "new". Data is deleted after the retention period (`ALUCO_RETENTION_DAYS`).
 
-The agent always sends both sections (agent version 2); while the switch is off, Aluco discards them. To use it, update the agent on the Mac (`sudo agent/install.sh …` again) – older agents simply send nothing.
+**Upgrading from agent version 2 (Aluco 0.7):** version 2 collects and sends both sections on every run, regardless of any switch (the server only discarded them). It keeps doing so until it is updated on the Mac: run `sudo agent/install.sh <URL> <TOKEN>` again – with `--traffic` only if you want it. Until then the device page shows a hint for that laptop. Agents of version 1 never sent these sections.
 
 ## Setup
 

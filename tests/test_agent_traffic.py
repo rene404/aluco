@@ -228,6 +228,7 @@ def test_purge_and_company_device_delete_traffic(laptop: Store) -> None:  # noqa
 def test_migration_v9_adds_counters(tmp_path: Path) -> None:
     path = tmp_path / "old.db"
     s = Store(path)
+    s._db.execute("ALTER TABLE agents DROP COLUMN version")  # v11
     s._db.execute("DROP INDEX incidents_notify_pending")  # v10
     s._db.execute("ALTER TABLE incidents DROP COLUMN notified_at")
     s._db.execute("ALTER TABLE incidents DROP COLUMN notify")
