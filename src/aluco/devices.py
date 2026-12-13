@@ -8,11 +8,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 
-from aluco.model import Device, EventKind, TrustLevel, normalize_mac
+from aluco.model import BEHAVIOUR_RULES, Device, EventKind, TrustLevel, normalize_mac
 from aluco.store import Store
-
-# Regeln, deren Vorfälle Inhalte über das Verhalten eines Geräts enthalten.
-BEHAVIOUR_RULES = frozenset({"new_domain"})
 
 
 class DeviceNotFoundError(LookupError):

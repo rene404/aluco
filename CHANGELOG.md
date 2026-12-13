@@ -12,6 +12,7 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versio
 
 ### Fixed
 - **Laptop agent incidents were never pushed** (#110): incidents from agent reports (firewall off, new autostart entry, large upload, …) only appeared in the dashboard. Every new or reopened incident is now queued for a push notification, whichever way it was created, and delivered by the next run.
+- **Company device: incomplete cleanup** (#112): marking a device as company only deleted "new domain" incidents. Incidents of malicious and newly registered domains and all laptop agent incidents stayed – with domains, programs and paths – and were still shown in the dashboard and MCP. Every rule now declares centrally whether it holds behaviour data; all of them are deleted on the switch, and such incidents of company devices are never served even if one were left over.
 - **Failed push notifications were lost:** an alert now counts as delivered only when ntfy confirms it; otherwise it is retried on the next run.
 
 ### Upgrade notes

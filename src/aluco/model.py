@@ -81,6 +81,24 @@ class IncidentStatus(StrEnum):
 OPEN_STATUSES = frozenset({IncidentStatus.NEW, IncidentStatus.INVESTIGATING})
 
 
+# Jede Regel erklärt hier, ob ihre Vorfälle Verhalten eines Geräts verraten (Domains,
+# Programme, Pfade, Verbindungen, Anmeldungen). Solche Vorfälle werden gelöscht, sobald ein
+# Gerät als Firmengerät markiert wird, und für Firmengeräte nie angezeigt (#112).
+# Neue Regel → hier eintragen; tests/test_devices.py schlägt sonst fehl.
+RULE_HOLDS_BEHAVIOUR: dict[str, bool] = {
+    "new_device": False,  # nur: Gerät ist neu im Netz (Inventar, auch bei Firmengeräten)
+    "new_domain": True,
+    "bad_domain": True,
+    "newly_registered_domain": True,
+    "agent_port": True,
+    "agent_autostart": True,
+    "agent_login": True,
+    "agent_posture": True,
+    "agent_upload": True,
+}
+BEHAVIOUR_RULES = frozenset(r for r, holds in RULE_HOLDS_BEHAVIOUR.items() if holds)
+
+
 class NotifyState(StrEnum):
     """Push-Meldung eines Vorfalls (#110): offen, zugestellt oder bewusst übersprungen."""
 
