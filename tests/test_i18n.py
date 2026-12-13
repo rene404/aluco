@@ -23,6 +23,8 @@ TRANSLATED_MODULES = (
     "web/app.py",
     "runner.py",
     "health.py",
+    "devices.py",
+    "quarantine.py",
     "engine.py",
     "rules.py",
     "incidents.py",

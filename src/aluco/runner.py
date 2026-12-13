@@ -148,8 +148,22 @@ class Runner:
 
         if self._blocker is not None:
             try:
-                for change in resync(self._store, self._blocker):
+                sync = resync(self._store, self._blocker)
+                for change in sync.moved:
                     log.info("Getrenntes Gerät mit neuer IP nachgeführt: %s", change)
+                for title in sync.warnings:
+                    log.warning("Quarantäne: %s", title)
+                sender = self._source_sender()
+                if sync.warnings and sender is not None:
+                    # Ohne Gerätenamen – Details stehen in der Chronik (auch bei MINIMAL).
+                    try:
+                        sender.send_text(
+                            _("Aluco: Abweichung bei einer Gerätesperre"),
+                            _("Details in der Chronik."),
+                            "3",
+                        )
+                    except (urllib.error.URLError, TimeoutError, OSError, ValueError) as e:
+                        log.warning("Meldung zur Quarantäne nicht gesendet: %s", e)
             except AdapterError as e:
                 failed("opnsense", e)
 

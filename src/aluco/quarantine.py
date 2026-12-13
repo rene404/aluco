@@ -6,6 +6,8 @@ der Schutzliste und Firmengeräte werden nie getrennt; Firewall bleibt Quelle de
 
 from __future__ import annotations
 
+import json
+from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Protocol
 
@@ -83,16 +85,83 @@ def release(store: Any, blocker: Blocker, mac: str, now: datetime | None = None)
         )
 
 
-def resync(store: Any, blocker: Blocker) -> list[str]:
-    """Getrennte Geräte mit neuer IP (DHCP) auch unter der neuen IP sperren."""
-    changes = []
-    for mac, block in store.blocks().items():
+SYNC_CURSOR = "quarantine:reported"  # bereits gemeldete Abweichungen je Gerät (#114)
+
+
+@dataclass(slots=True)
+class SyncResult:
+    moved: list[str] = field(default_factory=list)  # Sperre auf neue IP übertragen
+    warnings: list[str] = field(default_factory=list)  # neue Abweichungen → Push-Meldung
+
+
+def resync(store: Any, blocker: Blocker) -> SyncResult:
+    """Sperrliste mit der Firewall abgleichen (jeder Lauf).
+
+    - Steht eine gesperrte IP nicht mehr im Alias (z. B. von Hand in OPNsense entfernt),
+      meldet Aluco die Abweichung und sperrt **nicht** selbst neu – auch nicht nach einem
+      späteren IP-Wechsel. Wer freigeben oder neu trennen will, tut das in Aluco.
+    - Ist ein gesperrtes Gerät inzwischen geschützt oder Firmengerät (Altfall, bevor das
+      Dashboard das verhindert hat), wird das gemeldet und die Sperre nicht übertragen.
+    - Sonst wie bisher: neue IP (DHCP) sperren, alte freigeben.
+
+    Jede Abweichung wird einmal gemeldet (Chronik + Push), bis sie verschwunden ist.
+    """
+    result = SyncResult()
+    blocks = store.blocks()
+    try:
+        reported = json.loads(store.cursor(SYNC_CURSOR) or "{}")
+    except ValueError:
+        reported = {}
+    current: dict[str, str] = {}
+    active = blocker.blocked() if blocks else set()
+    for mac, block in blocks.items():
         device = store.device(mac)
-        if device is None or not device.ip or device.ip == block["ip"]:
+        ip = str(block["ip"])
+        label = device.label if device else mac
+        if ip not in active:
+            current[mac] = "block_missing"
+        elif device is not None and not device.can_disconnect:
+            current[mac] = "block_protected"
+        if mac in current:
+            if reported.get(mac) != current[mac]:
+                result.warnings.append(_report(store, mac, label, ip, current[mac]))
+            continue
+        if device is None or not device.ip or device.ip == ip:
+            continue
+        if not device.can_disconnect:  # vor jedem schreibenden Firewall-Aufruf prüfen
             continue
         blocker.block(device.ip)
-        blocker.unblock(str(block["ip"]))
+        blocker.unblock(ip)
         with store.transaction():
             store.save_block(mac, device.ip, utcnow(), block["incident_id"])  # type: ignore[arg-type]
-        changes.append(f"{device.label}: {block['ip']} → {device.ip}")
-    return changes
+        result.moved.append(f"{label}: {ip} → {device.ip}")
+    store.set_cursor(SYNC_CURSOR, json.dumps(current, sort_keys=True))
+    return result
+
+
+def _report(store: Any, mac: str, label: str, ip: str, kind: str) -> str:
+    if kind == "block_missing":
+        title = _("{label}: Sperre fehlt in der Firewall", label=label)
+        detail = _(
+            "IP {ip} steht nicht mehr im Quarantäne-Alias. Aluco sperrt nicht von selbst neu "
+            "– in Aluco freigeben oder erneut trennen.",
+            ip=ip,
+        )
+    else:
+        title = _("{label}: geschützt, aber getrennt", label=label)
+        detail = _(
+            "Das Gerät steht auf der Schutzliste oder ist ein Firmengerät. Aluco überträgt die "
+            "Sperre nicht auf eine neue IP – in Aluco freigeben."
+        )
+    store.add_event(
+        Event(
+            id=None,
+            at=utcnow(),
+            kind=EventKind.INCIDENT_STATUS,
+            title=title,
+            device_mac=mac,
+            detail=detail,
+            tag=kind,
+        )
+    )
+    return title

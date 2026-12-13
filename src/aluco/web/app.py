@@ -50,13 +50,7 @@ from aluco.config import (
     db_path_from_env,
     firewall_settings_from_env,
 )
-from aluco.devices import (
-    DeviceNotFoundError,
-    set_name,
-    set_notes,
-    set_protected,
-    set_trust,
-)
+from aluco.devices import DeviceBlockedError, DeviceNotFoundError, update_device
 from aluco.incidents import ALLOWED_TRANSITIONS, IncidentService, TransitionError
 from aluco.model import (
     OPEN_STATUSES,
@@ -613,10 +607,16 @@ def create_app(
             mac = normalize_mac(request.path_params["mac"])
             trust = TrustLevel(str(form.get("trust", "")))
             with store() as s:
-                set_name(s, mac, str(form.get("name", ""))[:100])
-                set_protected(s, mac, form.get("protected") == "on")
-                set_notes(s, mac, str(form.get("notes", "")))
-                change = set_trust(s, mac, trust)
+                change = update_device(
+                    s,
+                    mac,
+                    name=str(form.get("name", "")),
+                    protected=form.get("protected") == "on",
+                    notes=str(form.get("notes", "")),
+                    trust=trust,
+                )
+        except DeviceBlockedError as e:
+            return PlainTextResponse(str(e), status_code=409)
         except (ValueError, DeviceNotFoundError) as e:
             return PlainTextResponse(str(e), status_code=400)
         target = f"/devices/{mac}?saved=1"

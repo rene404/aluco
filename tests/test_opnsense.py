@@ -352,9 +352,9 @@ def test_resync_follows_dhcp_change(store: Store) -> None:
     blocker = FakeBlocker()
     disconnect(store, blocker, _incident_for(store))
     Engine(store).process(sightings=[DeviceSighting(mac=MAC_A, at=T0, ip="192.0.2.77")], now=T0)
-    [change] = resync(store, blocker)
+    [change] = resync(store, blocker).moved
     assert change.endswith("192.0.2.10 → 192.0.2.77")
-    assert resync(store, blocker) == []  # nichts mehr zu tun
+    assert resync(store, blocker).moved == []  # nichts mehr zu tun
     assert blocker.ips == {"192.0.2.77"} and store.block(MAC_A)["ip"] == "192.0.2.77"  # type: ignore[index]
 
 
@@ -438,3 +438,104 @@ def test_unknown_mac_device_b_unaffected(store: Store) -> None:
     disconnect(store, blocker, _incident_for(store))
     _incident_for(store, mac=MAC_B, ip="192.0.2.20")
     assert blocker.ips == {IP_A}
+
+
+# --- #114: Abgleich mit der Firewall, Schutzstatus --------------------------------------
+
+
+def _new_ip(store: Store, ip: str = "192.0.2.77") -> None:
+    Engine(store).process(sightings=[DeviceSighting(mac=MAC_A, at=T0, ip=ip)], now=T0)
+
+
+def _events(store: Store, tag: str) -> int:
+    return sum(1 for e in store.events(limit=50) if e.tag == tag)
+
+
+def test_removed_alias_entry_is_reported_once_and_not_restored(store: Store) -> None:
+    blocker = FakeBlocker()
+    disconnect(store, blocker, _incident_for(store))
+    blocker.ips.clear()  # von Hand in OPNsense entfernt
+
+    first = resync(store, blocker)
+    assert len(first.warnings) == 1 and "Sperre fehlt" in first.warnings[0]
+    assert resync(store, blocker).warnings == []  # nur einmal
+    assert _events(store, "block_missing") == 1
+
+    _new_ip(store)  # späterer IP-Wechsel stellt die Sperre nicht indirekt wieder her
+    assert resync(store, blocker).moved == []
+    assert blocker.ips == set()
+
+    blocker.ips.add(IP_A)  # wieder eingetragen → Abweichung vorbei
+    resync(store, blocker)
+    blocker.ips.clear()
+    assert len(resync(store, blocker).warnings) == 1  # neue Abweichung → neue Meldung
+
+
+def test_protect_or_company_refused_while_disconnected(store: Store) -> None:
+    from aluco.devices import DeviceBlockedError, set_protected, set_trust, update_device
+
+    disconnect(store, FakeBlocker(), _incident_for(store))
+    with pytest.raises(DeviceBlockedError, match="erst freigeben"):
+        set_protected(store, MAC_A, True)
+    with pytest.raises(DeviceBlockedError):
+        set_trust(store, MAC_A, TrustLevel.COMPANY)
+    with pytest.raises(DeviceBlockedError):
+        update_device(store, MAC_A, name="Neu", protected=True, notes="x", trust=TrustLevel.UNKNOWN)
+    d = store.device(MAC_A)
+    assert (
+        d is not None and d.name != "Neu" and d.notes == "" and not d.protected
+    )  # nichts gespeichert
+
+
+def test_legacy_protected_and_blocked_is_reported_and_not_moved(store: Store) -> None:
+    blocker = FakeBlocker()
+    disconnect(store, blocker, _incident_for(store))
+    d = store.device(MAC_A)
+    assert d is not None
+    store.save_device(Device(**{**{f: getattr(d, f) for f in d.__slots__}, "protected": True}))
+    _new_ip(store)
+    result = resync(store, blocker)
+    assert result.moved == [] and len(result.warnings) == 1
+    assert blocker.ips == {IP_A}  # alte Sperre bleibt, keine neue
+    assert _events(store, "block_protected") == 1
+    # Altfall bleibt bearbeitbar (kein Wechsel → keine Ablehnung)
+    from aluco.devices import update_device
+
+    update_device(store, MAC_A, name="Alt", protected=True, notes="", trust=d.trust)
+
+
+def test_dashboard_refuses_protect_while_disconnected_without_partial_save(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "q.db"
+    s = Store(path)
+    disconnect(s, FakeBlocker(), _incident_for(s))
+    s.close()
+    client = TestClient(create_app(WebConfig(db_path=path, password="x" * 12)))
+    origin = {"Origin": "http://testserver"}
+    client.post("/login", data={"password": "x" * 12}, headers=origin)
+    r = client.post(
+        f"/devices/{MAC_A}",
+        data={"name": "Neu", "protected": "on", "notes": "n", "trust": "unknown"},
+        headers=origin,
+    )
+    assert r.status_code == 409 and "erst freigeben" in r.text
+    s = Store(path)
+    d = s.device(MAC_A)
+    assert d is not None and d.name != "Neu" and not d.protected
+    s.close()
+
+
+def test_cli_refuses_protect_while_disconnected(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from aluco.__main__ import main
+
+    path = tmp_path / "c.db"
+    s = Store(path)
+    disconnect(s, FakeBlocker(), _incident_for(s))
+    s.close()
+    monkeypatch.setenv("ALUCO_DB_PATH", str(path))
+    assert main(["device", "protect", MAC_A]) == 1
+    assert "erst freigeben" in capsys.readouterr().err
+    assert main(["device", "set-trust", MAC_A, "company"]) == 1
