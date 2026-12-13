@@ -16,7 +16,7 @@ from aluco.config import Config, FirewallSettings
 from aluco.engine import Engine, RunResult
 from aluco.i18n import _
 from aluco.model import DeviceSighting, DnsQuery, Event, EventKind, Incident, Severity, utcnow
-from aluco.notify import Notifier, TextSender, notify_all
+from aluco.notify import Notifier, TextSender, deliver_pending
 from aluco.nrd import NewlyRegistered
 from aluco.quarantine import Blocker, resync
 from aluco.report import REPORT_CURSOR, Schedule, build_report
@@ -152,11 +152,10 @@ class Runner:
         self._store.purge_agent_traffic(older_than=cutoff)
         self._store.purge_history(older_than=now - HISTORY_RETENTION)
 
-        assessments = self._assess(result.alerts, now, summary)
-        if self._notifier and result.alerts:
-            summary.notified, summary.notify_failed = notify_all(
-                self._notifier, result.alerts, self._min_severity, assessments
-            )
+        self._assess(result.alerts, now, summary)
+        # Alle vorgemerkten Meldungen – auch aus Agent-Berichten und früheren Fehlversuchen.
+        delivery = deliver_pending(self._store, self._notifier, self._min_severity, now)
+        summary.notified, summary.notify_failed = delivery.sent, delivery.failed
 
         summary.report_sent = self._weekly_report(now)
 

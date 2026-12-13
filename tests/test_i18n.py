@@ -260,6 +260,9 @@ def test_migration_v7_classifies_existing_german_events(tmp_path: Path) -> None:
             "INSERT INTO events (at, kind, title) VALUES ('2026-11-20T10:00:00+00:00', ?, ?)",
             (kind, title),
         )
+    db.execute("DROP INDEX incidents_notify_pending")  # v10
+    db.execute("ALTER TABLE incidents DROP COLUMN notified_at")
+    db.execute("ALTER TABLE incidents DROP COLUMN notify")
     db.execute("ALTER TABLE agents DROP COLUMN counters")  # v9
     db.execute("ALTER TABLE agents DROP COLUMN learned")  # v8
     db.execute("PRAGMA user_version = 6")

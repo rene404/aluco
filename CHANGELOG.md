@@ -2,6 +2,17 @@
 
 Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions follow [SemVer](https://semver.org/).
 
+## [Unreleased]
+
+**Database schema v10** (migrated automatically).
+
+### Fixed
+- **Laptop agent incidents were never pushed** (#110): incidents from agent reports (firewall off, new autostart entry, large upload, …) only appeared in the dashboard. Every new or reopened incident is now queued for a push notification, whichever way it was created, and delivered by the next run.
+- **Failed push notifications were lost:** an alert now counts as delivered only when ntfy confirms it; otherwise it is retried on the next run.
+
+### Upgrade notes
+- Existing incidents are marked as already handled during the migration – there is no wave of old notifications after the update.
+
 ## [0.7.0] – 2026-12-10
 
 Data volume per program on laptops, Raspberry Pi installation and backup fixes for Linux servers. **Database schema v9** (migrated automatically).

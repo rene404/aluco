@@ -19,11 +19,12 @@ from aluco.model import (
     HistoryKind,
     Incident,
     IncidentStatus,
+    NotifyState,
     Severity,
     TrustLevel,
 )
 
-SCHEMA_VERSION = 9
+SCHEMA_VERSION = 10
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS devices (
@@ -238,9 +239,18 @@ CREATE TABLE IF NOT EXISTS agent_traffic (
 CREATE INDEX IF NOT EXISTS agent_traffic_hour ON agent_traffic(hour);
 """
 
+# v10: Push-Meldung je Vorfall (#110), damit auch Vorfälle aus Agent-Berichten gemeldet werden
+# und fehlgeschlagene Zustellungen im nächsten Lauf erneut versucht werden. Bestehende Vorfälle
+# gelten als übersprungen – nach dem Update kommt keine Welle alter Meldungen.
+_SCHEMA_V10 = """
+ALTER TABLE incidents ADD COLUMN notify TEXT NOT NULL DEFAULT 'skipped';
+ALTER TABLE incidents ADD COLUMN notified_at TEXT;
+CREATE INDEX IF NOT EXISTS incidents_notify_pending ON incidents(notify) WHERE notify = 'pending';
+"""
+
 _MIGRATIONS = {
     1: _SCHEMA, 2: _SCHEMA_V2, 3: _SCHEMA_V3, 4: _SCHEMA_V4, 5: _SCHEMA_V5, 6: _SCHEMA_V6,
-    7: _SCHEMA_V7, 8: _SCHEMA_V8, 9: _SCHEMA_V9,
+    7: _SCHEMA_V7, 8: _SCHEMA_V8, 9: _SCHEMA_V9, 10: _SCHEMA_V10,
 }  # fmt: skip
 
 
@@ -563,6 +573,27 @@ class Store:
             (*values, i.id),
         )
         return i
+
+    def set_notify(self, incident_id: int, state: NotifyState, at: datetime | None = None) -> None:
+        """Push-Status eines Vorfalls setzen; ``at`` nur beim Zustellen."""
+        self._db.execute(
+            "UPDATE incidents SET notify = ?, notified_at = ? WHERE id = ?",
+            (state.value, _ts(at) if at else None, incident_id),
+        )
+
+    def notify_state(self, incident_id: int) -> NotifyState | None:
+        row = self._db.execute(
+            "SELECT notify FROM incidents WHERE id = ?", (incident_id,)
+        ).fetchone()
+        return NotifyState(row[0]) if row else None
+
+    def pending_notifications(self) -> list[Incident]:
+        """Vorfälle, deren Push-Meldung noch aussteht – wichtigste und älteste zuerst."""
+        rows = self._db.execute(
+            "SELECT * FROM incidents WHERE notify = ? ORDER BY severity DESC, updated_at",
+            (NotifyState.PENDING.value,),
+        ).fetchall()
+        return [_incident(r) for r in rows]
 
     def delete_incidents(self, device_mac: str, rules: frozenset[str]) -> int:
         """Vorfälle eines Geräts zu bestimmten Regeln löschen (z. B. bei Firmengeräten)."""
