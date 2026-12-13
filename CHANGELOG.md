@@ -2,13 +2,17 @@
 
 Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions follow [SemVer](https://semver.org/).
 
-## [Unreleased]
+## [0.8.0] – 2026-12-13
 
-**Database schema v11** (migrated automatically).
+Stabilisation release from an external code review: push alerts for laptop agent incidents and failing data sources, complete cleanup for company devices, traffic opt-in on the Mac, quarantine checked against the firewall. **Database schema v11** (migrated automatically). **Update the laptop agent on every Mac** (see upgrade notes).
 
 ### Added
 - **Push alerts for data sources** (#111): a rejected login (HTTP 401/403 – e.g. a changed NetAlertX token, which went unnoticed for days before) is pushed at once; an unreachable source after `ALUCO_SOURCE_ALERT_MINUTES` (default 30). One alert per outage and source, plus a quiet all-clear. Covers the device inventory, DNS and OPNsense.
 - **"Data incomplete" for AdGuard Home** (#111): after a long pause Aluco reads at most 10,000 queries back. If that does not reach its last position, the gap is now shown in the dashboard and timeline and pushed, instead of being skipped silently.
+
+### Changed
+- **AdGuard Home v1.0.1** (from v1.0.0).
+- Python dependencies (`uvicorn` 0.55.0, `anthropic` 2.17.0) and the `setup-uv` CI action updated.
 
 ### Fixed
 - **Laptop agent incidents were never pushed** (#110): incidents from agent reports (firewall off, new autostart entry, large upload, …) only appeared in the dashboard. Every new or reopened incident is now queued for a push notification, whichever way it was created, and delivered by the next run.
@@ -214,6 +218,7 @@ First version: software for **stage 0** (inventory + DNS log without rebuilding 
 - Dashboard without built-in HTTPS – a reverse proxy with TLS is recommended.
 - NetAlertX scan and continuous operation on the Raspberry Pi not yet tested.
 
+[0.8.0]: https://github.com/rene404/aluco/releases/tag/v0.8.0
 [0.7.0]: https://github.com/rene404/aluco/releases/tag/v0.7.0
 [0.6.0]: https://github.com/rene404/aluco/releases/tag/v0.6.0
 [0.5.2]: https://github.com/rene404/aluco/releases/tag/v0.5.2
