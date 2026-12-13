@@ -96,7 +96,8 @@ class OPNsenseClient:
             data = resp.read(5 * 1024 * 1024)
             if resp.status in (401, 403):
                 raise AdapterError(
-                    f"OPNsense: Zugriff verweigert (HTTP {resp.status}) – Schlüssel/Rechte prüfen"
+                    f"OPNsense: Zugriff verweigert (HTTP {resp.status}) – Schlüssel/Rechte prüfen",
+                    auth=True,
                 )
             if resp.status >= 400:
                 raise AdapterError(f"OPNsense: HTTP {resp.status} für {path}")

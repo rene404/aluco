@@ -6,6 +6,10 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versio
 
 **Database schema v10** (migrated automatically).
 
+### Added
+- **Push alerts for data sources** (#111): a rejected login (HTTP 401/403 – e.g. a changed NetAlertX token, which went unnoticed for days before) is pushed at once; an unreachable source after `ALUCO_SOURCE_ALERT_MINUTES` (default 30). One alert per outage and source, plus a quiet all-clear. Covers the device inventory, DNS and OPNsense.
+- **"Data incomplete" for AdGuard Home** (#111): after a long pause Aluco reads at most 10,000 queries back. If that does not reach its last position, the gap is now shown in the dashboard and timeline and pushed, instead of being skipped silently.
+
 ### Fixed
 - **Laptop agent incidents were never pushed** (#110): incidents from agent reports (firewall off, new autostart entry, large upload, …) only appeared in the dashboard. Every new or reopened incident is now queued for a push notification, whichever way it was created, and delivered by the next run.
 - **Failed push notifications were lost:** an alert now counts as delivered only when ntfy confirms it; otherwise it is retried on the next run.

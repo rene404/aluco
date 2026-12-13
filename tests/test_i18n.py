@@ -22,6 +22,7 @@ TRANSLATED_MODULES = (
     "web/views.py",
     "web/app.py",
     "runner.py",
+    "health.py",
     "engine.py",
     "rules.py",
     "incidents.py",

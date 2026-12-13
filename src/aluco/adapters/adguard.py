@@ -29,10 +29,14 @@ class AdGuardHome:
         self._fetch = fetch
         self._page_size = page_size
         self._max_pages = max_pages  # Schutz bei sehr langer Pause: höchstens N Seiten
+        # Letzter Abruf hat das Seitenlimit erreicht, ohne bis zur vorherigen Leseposition
+        # zu kommen: ältere Anfragen dazwischen fehlen (#111).
+        self.incomplete = False
 
     def fetch_queries(self, since: datetime | None) -> list[DnsQuery]:
         collected: list[DnsQuery] = []
         older_than = ""
+        self.incomplete = False
         for _ in range(self._max_pages):
             params = {"limit": str(self._page_size)}
             if older_than:
@@ -54,6 +58,10 @@ class AdGuardHome:
             if reached_since or not oldest or len(entries) < self._page_size:
                 break
             older_than = str(oldest)
+        else:
+            # Seitenlimit erreicht und es gäbe noch ältere Einträge. Ohne vorherige
+            # Leseposition (erster Lauf) fehlt nichts, was Aluco schon hätte lesen sollen.
+            self.incomplete = since is not None
         collected.sort(key=lambda q: q.at)
         return collected
 

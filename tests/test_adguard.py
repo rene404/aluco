@@ -93,3 +93,23 @@ def test_blocked_and_malformed_entries() -> None:
 def test_unexpected_response_raises() -> None:
     with pytest.raises(AdapterError):
         AdGuardHome(lambda *_: {"oops": 1}).fetch_queries(since=None)
+
+
+def test_page_limit_before_cursor_marks_incomplete() -> None:
+    """#111: nach langer Pause fehlen ältere Anfragen – das muss erkennbar sein."""
+    fake = FakeAdGuard([entry(ts(m), f"d{m}.example") for m in range(9, -1, -1)])
+    adguard = AdGuardHome(fake, page_size=2, max_pages=2)
+    since = parse_time(ts(1))
+    assert len(adguard.fetch_queries(since=since)) == 4  # d6–d9, d2–d5 fehlen
+    assert adguard.incomplete
+
+    # Leseposition innerhalb des Limits erreicht → vollständig.
+    assert len(adguard.fetch_queries(since=parse_time(ts(6)))) == 3
+    assert not adguard.incomplete
+
+
+def test_page_limit_on_first_run_is_not_incomplete() -> None:
+    fake = FakeAdGuard([entry(ts(m), f"d{m}.example") for m in range(9, -1, -1)])
+    adguard = AdGuardHome(fake, page_size=2, max_pages=2)
+    adguard.fetch_queries(since=None)
+    assert not adguard.incomplete

@@ -278,7 +278,7 @@ def event_tone(e: Event) -> str:
         return f"sev-{e.severity.name.lower()}"
     if e.kind is EventKind.DEVICE_ONLINE or e.tag in ("resolved", "released"):
         return "ok"
-    if e.tag in ("source_down", "disk_low"):
+    if e.tag in ("source_down", "source_incomplete", "disk_low"):
         return "sev-medium"
     if e.kind is EventKind.INVENTORY:
         return "accent"
