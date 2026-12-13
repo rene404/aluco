@@ -11,12 +11,22 @@ from pathlib import Path
 from typing import Any
 
 from aluco.adapters.base import AdapterError, DeviceSource, DnsSource
-from aluco.ai import Assessment, AssessmentError, Assessor, assess_incident
+from aluco.ai import AssessmentError, Assessor, assess_incident
 from aluco.config import Config, FirewallSettings
 from aluco.engine import Engine, RunResult
 from aluco.health import Problem, check_sources
 from aluco.i18n import _
-from aluco.model import DeviceSighting, DnsQuery, Event, EventKind, Incident, Severity, utcnow
+from aluco.model import (
+    OPEN_STATUSES,
+    AiState,
+    DeviceSighting,
+    DnsQuery,
+    Event,
+    EventKind,
+    Incident,
+    Severity,
+    utcnow,
+)
 from aluco.notify import Notifier, TextSender, deliver_pending
 from aluco.nrd import NewlyRegistered
 from aluco.quarantine import Blocker, resync
@@ -31,6 +41,8 @@ log = logging.getLogger(__name__)
 HISTORY_RETENTION = timedelta(days=400)
 MIN_FREE_BYTES = 1024**3  # 1 GiB
 MIN_FREE_RATIO = 0.05
+# KI-Vorbewertung (#116): so oft versuchen, danach aufgeben (bei Bedarf von Hand im Dashboard).
+MAX_AI_ATTEMPTS = 3
 
 
 def disk_warning(path: Path) -> str | None:
@@ -184,10 +196,15 @@ class Runner:
         self._store.purge_agent_traffic(older_than=cutoff)
         self._store.purge_history(older_than=now - HISTORY_RETENTION)
 
-        self._assess(result.alerts, now, summary)
+        # KI-Vorbewertung aller vorgemerkten Vorfälle – auch aus Agent-Berichten (#116).
+        # Erstversuche vor dem Push, damit die Meldung die Bewertung enthält; Wiederholungen
+        # erst danach, damit ein hakender Dienst die Meldung nicht immer wieder aufhält.
+        first, retries = self._pending_assessments()
+        budget = self._assess(first, now, summary, self._ai_max)
         # Alle vorgemerkten Meldungen – auch aus Agent-Berichten und früheren Fehlversuchen.
         delivery = deliver_pending(self._store, self._notifier, self._min_severity, now)
         summary.notified, summary.notify_failed = delivery.sent, delivery.failed
+        self._assess(retries, now, summary, budget)
 
         summary.report_sent = self._weekly_report(now)
 
@@ -228,26 +245,64 @@ class Runner:
         log.info("Wochenbericht gesendet: %s", report.headline)
         return True
 
-    def _assess(
-        self, alerts: list[Incident], now: datetime, summary: RunSummary
-    ) -> dict[int, Assessment]:
-        """Neue Vorfälle vorbewerten – höchstens ``ai_max_per_run`` pro Lauf (Kosten)."""
-        done: dict[int, Assessment] = {}
-        if self._assessor is None:
-            return done
-        for incident in sorted(alerts, key=lambda i: -i.severity)[: self._ai_max]:
+    def _pending_assessments(
+        self,
+    ) -> tuple[list[tuple[Incident, int]], list[tuple[Incident, int]]]:
+        """Vorgemerkte Bewertungen, getrennt in Erstversuche und Wiederholungen.
+
+        Ohne KI und für nicht mehr offene Vorfälle: als übersprungen abhaken – sonst käme nach
+        dem Einschalten der KI eine Welle alter Bewertungen.
+        """
+        first: list[tuple[Incident, int]] = []
+        retries: list[tuple[Incident, int]] = []
+        for incident, attempts in self._store.pending_assessments():
             if incident.id is None:
                 continue
+            if self._assessor is None or incident.status not in OPEN_STATUSES:
+                self._store.set_ai(incident.id, AiState.SKIPPED)
+                continue
+            (retries if attempts else first).append((incident, attempts))
+        return first, retries
+
+    def _assess(
+        self,
+        pending: list[tuple[Incident, int]],
+        now: datetime,
+        summary: RunSummary,
+        budget: int,
+    ) -> int:
+        """Vorfälle vorbewerten – zusammen höchstens ``ai_max_per_run`` pro Lauf (Kosten).
+
+        Gibt das verbleibende Kontingent zurück. Fehlversuche bleiben vorgemerkt, bis
+        ``MAX_AI_ATTEMPTS`` erreicht ist.
+        """
+        if self._assessor is None:
+            return budget
+        for incident, attempts in pending:
+            if budget <= 0:
+                break
+            if incident.id is None:
+                continue
+            budget -= 1
             try:
                 a = assess_incident(self._store, self._assessor, incident.id, now)
-            except (AssessmentError, KeyError) as e:
+            except KeyError:
+                continue  # inzwischen gelöscht
+            except AssessmentError as e:
                 summary.ai_errors.append(str(e))
-                log.warning("KI-Vorbewertung von Vorfall %s fehlgeschlagen: %s", incident.id, e)
+                attempts += 1
+                state = AiState.FAILED if attempts >= MAX_AI_ATTEMPTS else AiState.PENDING
+                self._store.set_ai(incident.id, state, attempts)
+                log.warning(
+                    "KI-Vorbewertung von Vorfall %s fehlgeschlagen (Versuch %d/%d): %s",
+                    incident.id, attempts, MAX_AI_ATTEMPTS, e,
+                )  # fmt: skip
                 continue
-            if a is not None:
-                done[incident.id] = a
-                summary.assessed += 1
-        return done
+            if a is None:
+                self._store.set_ai(incident.id, AiState.SKIPPED)  # Firmengerät
+            else:
+                summary.assessed += 1  # save_assessment hat sie schon abgehakt
+        return budget
 
     def _source_sender(self) -> TextSender | None:
         """Quellen-Meldungen gehen über denselben Push-Dienst wie die Vorfälle."""

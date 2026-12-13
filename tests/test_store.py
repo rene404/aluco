@@ -7,7 +7,7 @@ import pytest
 
 from aluco.model import Device, Incident, IncidentStatus, NotifyState, Severity, TrustLevel
 from aluco.store import Store
-from tests.conftest import IP_A, IP_B, MAC_A, MAC_B, T0
+from tests.conftest import IP_A, IP_B, MAC_A, MAC_B, T0, undo_since_v10
 
 
 def test_device_roundtrip_and_update(store: Store) -> None:
@@ -112,10 +112,7 @@ def test_migration_v10_marks_existing_incidents_as_skipped(tmp_path: Path) -> No
         Incident(id=None, fingerprint="fp", rule="new_device", severity=Severity.HIGH,
                  title="alt", status=IncidentStatus.NEW, created_at=T0, updated_at=T0)
     )  # fmt: skip
-    s._db.execute("ALTER TABLE agents DROP COLUMN version")  # v11
-    s._db.execute("DROP INDEX incidents_notify_pending")
-    s._db.execute("ALTER TABLE incidents DROP COLUMN notified_at")
-    s._db.execute("ALTER TABLE incidents DROP COLUMN notify")
+    undo_since_v10(s._db)
     s._db.execute("PRAGMA user_version = 9")
     s.close()
     s = Store(path)

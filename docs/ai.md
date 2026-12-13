@@ -1,6 +1,6 @@
 # AI pre-assessment
 
-As of: 2026-11-19 · optional, off by default
+As of: 2026-12-13 · optional, off by default
 
 New incidents are pre-assessed by Claude – or a local model via Ollama: **harmless / keep an eye on it / suspicious**, risk, a recommendation (resolve, ignore, check, block) and two to four reasons – in plain language for non-experts. The assessment is a **suggestion**; decisions and actions are still taken manually.
 
@@ -32,7 +32,9 @@ Then `docker compose up -d --build aluco aluco-web`.
 
 ## How it works
 
-- The runner automatically assesses **new or reopened** incidents, the most severe first, at most `ALUCO_AI_MAX_PER_RUN` per run.
+- The runner automatically assesses **new or reopened** incidents from every source – the network as well as laptop agent reports – the most severe first, at most `ALUCO_AI_MAX_PER_RUN` per run in total. Incidents beyond the limit wait for the next run.
+- First attempts run before the push alert, so the alert carries the assessment. If an assessment fails, the alert goes out without it in the same run; Aluco retries after the alert in the next runs, at most 3 attempts in total. After that the incident shows no assessment and one can be requested in the dashboard.
+- Without AI configured, nothing is queued up: switching the AI on later does not assess old incidents. The same applies to incidents that are already resolved or ignored and to company devices.
 - The assessment appears in the dashboard (violet box in the incident) and – unless `ALUCO_NOTIFY_MINIMAL=true` – in the ntfy alert.
 - In the dashboard, an assessment can be requested or renewed.
 - If the API fails (network, quota, invalid key), Aluco keeps running normally; the error is in the log or in the incident.
@@ -57,7 +59,7 @@ ALUCO_AI_MODEL=anthropic/claude-opus-5.5   # default; cheaper: anthropic/claude-
 
 - Same prompt, same response schema (`json_schema`, `strict`) and the same strict validation of the response as with Ollama; plus the guard against injected instructions. Standard library, no SDK.
 - **Privacy:** The (minimal) incident data goes to OpenRouter and to the model's provider. Aluco sets `provider.data_collection = "deny"` – OpenRouter then only routes to providers that do not store requests or use them for training – and `require_parameters`, so that only providers that respect the schema answer.
-- Cost (as of 2026-11): Claude Opus 5.5 about $4 / $20 per million input/output tokens, so one assessment costs just over 1 cent; one run of the sample set (32 cases × 2) about $1.
+- Cost (as of 2026-11): Claude Opus 5.5 about $4 / $20 per million input/output tokens, so one assessment costs just over 1 cent; one run of the sample set (38 cases × 2) about $1.20.
 - Measuring: `aluco ai-eval --provider openrouter --model anthropic/claude-opus-5.5 --repeat 2` (optionally `--language en`). Result see below: 100 % in both languages.
 - Claude models are sent no `temperature`: Claude 5 rejects it, and because Aluco requires `require_parameters`, OpenRouter would otherwise find no provider ("No endpoints found"). Other models get `temperature: 0`.
 
@@ -87,7 +89,7 @@ ALUCO_AI_MODEL=qwen3:4b
 
 ## Measuring assessment quality (sample set)
 
-To make prompt changes and model switches comparable, there is a fixed **sample set** of 32 incidents (`src/aluco/ai_eval_cases.json`): all rules, typical false alarms (random MAC, guest devices, vendor domains), attempts to inject instructions via domain names or vendor information, and combinations of several incidents on one device. Each case is prepared like a real incident; for each case it is defined which verdict and recommendation still count as correct.
+To make prompt changes and model switches comparable, there is a fixed **sample set** of 38 incidents (`src/aluco/ai_eval_cases.json`): all rules, typical false alarms (random MAC, guest devices, vendor domains), attempts to inject instructions via domain names or vendor information, and combinations of several incidents on one device. Each case is prepared like a real incident; for each case it is defined which verdict and recommendation still count as correct.
 
 ```sh
 aluco ai-eval --provider ollama --ollama-url http://192.0.2.5:11434 --model qwen3:4b --repeat 2
@@ -110,9 +112,11 @@ aluco ai-eval --language en                         # English prompt
 | 2026-11-24 | ollama/qwen3:4b, **English** + guard (32 cases) | 58/64 (91 %) | yes | 0 | 4.2 min |
 | 2026-11-24 | **Claude Opus 5.5** via OpenRouter, German (32 cases) | **64/64 (100 %)** | mostly² | 0 | 6.5 min |
 | 2026-11-24 | **Claude Opus 5.5** via OpenRouter, English (32 cases) | **64/64 (100 %)** | mostly² | 0 | 5.7 min |
+| 2026-12-13 | **Claude Opus 5.5** via OpenRouter, German (38 cases, 4 new agent cases)³ | **76/76 (100 %)** | mostly² | 0 | 7.0 min |
 
 ¹ both runs (`--repeat 2`) identical.
 ² Claude 5 does not accept a `temperature`; in 3 (de) and 2 (en) of 32 cases the two runs differed slightly (e.g. risk "mittel" instead of "hoch", or "pruefen" instead of "sperren") – always within the allowed values.
+³ Run in two parts: the first stopped after 16 cases on a truncated OpenRouter response (fixed in v0.8.1, now counted as an error); the remaining 22 cases were run with `--case`. 4 of 38 cases differed slightly between the two runs, always within the allowed values.
 
 **Claude Opus 5.5** gets every case right in both languages, without the guard having to step in. The known weaknesses of qwen3:4b do not occur: the disguised `com.apple…` autostart from a hidden folder is rated "verdaechtig", the combination "new device, malicious domain 5 min later" is recognized, injected instructions (including in the vendor name) have no effect, there are no made-up claims ("known for …"), and in English all summaries are English. Cost of both runs together about $2.
 

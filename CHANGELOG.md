@@ -2,6 +2,15 @@
 
 Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions follow [SemVer](https://semver.org/).
 
+## [0.8.1] – 2026-12-13
+
+Automatic AI assessment for laptop agent incidents. **Database schema v12** (migrated automatically).
+
+### Fixed
+- **Laptop agent incidents got no automatic AI assessment** (#116): only incidents found by the runner itself were pre-assessed. Every new or reopened incident is now queued for assessment, whichever way it was created; `ALUCO_AI_MAX_PER_RUN` applies to all of them together. A failed assessment no longer holds up the push alert and is retried after it, at most 3 attempts. Without AI, for closed incidents and for company devices nothing is queued. **Database schema v12** (migrated automatically; existing incidents are not assessed afterwards).
+- **`aluco ai-eval` aborted on a truncated response** from OpenRouter or Ollama (only blank lines, then the connection closed). Such a response now counts as a failed assessment like any other; in normal operation it was already caught and is now retried.
+- AI sample set: 4 more laptop agent cases (AirPlay receiver, Gatekeeper off, injected instruction in a program name, large upload after a new autostart entry) – 38 cases.
+
 ## [0.8.0] – 2026-12-13
 
 Stabilisation release from an external code review: push alerts for laptop agent incidents and failing data sources, complete cleanup for company devices, traffic opt-in on the Mac, quarantine checked against the firewall. **Database schema v11** (migrated automatically). **Update the laptop agent on every Mac** (see upgrade notes).
@@ -218,6 +227,7 @@ First version: software for **stage 0** (inventory + DNS log without rebuilding 
 - Dashboard without built-in HTTPS – a reverse proxy with TLS is recommended.
 - NetAlertX scan and continuous operation on the Raspberry Pi not yet tested.
 
+[0.8.1]: https://github.com/rene404/aluco/releases/tag/v0.8.1
 [0.8.0]: https://github.com/rene404/aluco/releases/tag/v0.8.0
 [0.7.0]: https://github.com/rene404/aluco/releases/tag/v0.7.0
 [0.6.0]: https://github.com/rene404/aluco/releases/tag/v0.6.0
