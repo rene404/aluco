@@ -17,7 +17,7 @@ from aluco.runner import HISTORY_RETENTION, Runner
 from aluco.store import SCHEMA_VERSION, Store
 from aluco.web import WebConfig, create_app
 from aluco.web.views import duration
-from tests.conftest import MAC_A, T0
+from tests.conftest import MAC_A, T0, undo_since_v10
 
 S = IncidentStatus
 H = HistoryKind
@@ -105,10 +105,7 @@ def test_migration_backfills_existing_incidents(tmp_path: Path) -> None:
     s._db.execute("DROP TABLE incident_history")
     s._db.execute("ALTER TABLE events DROP COLUMN tag")
     s._db.execute("ALTER TABLE events DROP COLUMN subject")
-    s._db.execute("ALTER TABLE agents DROP COLUMN version")  # v11
-    s._db.execute("DROP INDEX incidents_notify_pending")  # v10
-    s._db.execute("ALTER TABLE incidents DROP COLUMN notified_at")
-    s._db.execute("ALTER TABLE incidents DROP COLUMN notify")
+    undo_since_v10(s._db)
     s._db.execute("ALTER TABLE agents DROP COLUMN counters")  # v9
     s._db.execute("ALTER TABLE agents DROP COLUMN learned")  # v8
     s._db.execute("PRAGMA user_version = 5")

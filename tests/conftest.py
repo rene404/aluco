@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from datetime import UTC, datetime
+from typing import Any
 
 import pytest
 
@@ -15,6 +16,24 @@ IP_A = "192.0.2.10"
 IP_B = "192.0.2.11"
 
 T0 = datetime(2026, 11, 1, 12, 0, tzinfo=UTC)
+
+
+# Rückbau der jüngsten Migrationen für Migrationstests (neueste zuerst).
+UNDO_SINCE_V10 = (
+    "DROP INDEX incidents_ai_pending",  # v12
+    "ALTER TABLE incidents DROP COLUMN ai_attempts",
+    "ALTER TABLE incidents DROP COLUMN ai",
+    "ALTER TABLE agents DROP COLUMN version",  # v11
+    "DROP INDEX incidents_notify_pending",  # v10
+    "ALTER TABLE incidents DROP COLUMN notified_at",
+    "ALTER TABLE incidents DROP COLUMN notify",
+)
+
+
+def undo_since_v10(db: Any) -> None:
+    """Schema auf v9 zurückbauen; ``db`` ist eine sqlite3-Verbindung."""
+    for statement in UNDO_SINCE_V10:
+        db.execute(statement)
 
 
 @pytest.fixture

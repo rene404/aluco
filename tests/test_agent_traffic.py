@@ -24,7 +24,7 @@ from aluco.model import IncidentStatus, TrustLevel
 from aluco.store import Store
 from aluco.web import WebConfig, create_app
 from aluco.web.views import fmt_bytes
-from tests.conftest import MAC_A, T0
+from tests.conftest import MAC_A, T0, undo_since_v10
 from tests.test_agent import laptop, report  # noqa: F401 – Fixture
 
 ON = AgentSettings(learn_hours=0, traffic=True, upload_mb=100)
@@ -228,10 +228,7 @@ def test_purge_and_company_device_delete_traffic(laptop: Store) -> None:  # noqa
 def test_migration_v9_adds_counters(tmp_path: Path) -> None:
     path = tmp_path / "old.db"
     s = Store(path)
-    s._db.execute("ALTER TABLE agents DROP COLUMN version")  # v11
-    s._db.execute("DROP INDEX incidents_notify_pending")  # v10
-    s._db.execute("ALTER TABLE incidents DROP COLUMN notified_at")
-    s._db.execute("ALTER TABLE incidents DROP COLUMN notify")
+    undo_since_v10(s._db)
     s._db.execute("ALTER TABLE agents DROP COLUMN counters")
     s._db.execute("DROP TABLE agent_connections")
     s._db.execute("DROP TABLE agent_traffic")

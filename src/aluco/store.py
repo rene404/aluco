@@ -13,6 +13,7 @@ from typing import Any
 from aluco.ai import Assessment
 from aluco.model import (
     BEHAVIOUR_RULES,
+    AiState,
     Device,
     Event,
     EventKind,
@@ -25,7 +26,7 @@ from aluco.model import (
     TrustLevel,
 )
 
-SCHEMA_VERSION = 11
+SCHEMA_VERSION = 12
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS devices (
@@ -255,9 +256,18 @@ _SCHEMA_V11 = """
 ALTER TABLE agents ADD COLUMN version TEXT;
 """
 
+# v12: KI-Vorbewertung je Vorfall (#116), damit auch Vorfälle aus Agent-Berichten bewertet und
+# Fehlversuche begrenzt wiederholt werden. Bestehende Vorfälle gelten als übersprungen.
+_SCHEMA_V12 = """
+ALTER TABLE incidents ADD COLUMN ai TEXT NOT NULL DEFAULT 'skipped';
+ALTER TABLE incidents ADD COLUMN ai_attempts INTEGER NOT NULL DEFAULT 0;
+CREATE INDEX IF NOT EXISTS incidents_ai_pending ON incidents(ai) WHERE ai = 'pending';
+"""
+
 _MIGRATIONS = {
     1: _SCHEMA, 2: _SCHEMA_V2, 3: _SCHEMA_V3, 4: _SCHEMA_V4, 5: _SCHEMA_V5, 6: _SCHEMA_V6,
     7: _SCHEMA_V7, 8: _SCHEMA_V8, 9: _SCHEMA_V9, 10: _SCHEMA_V10, 11: _SCHEMA_V11,
+    12: _SCHEMA_V12,
 }  # fmt: skip
 
 
@@ -616,6 +626,36 @@ class Store:
         ).fetchall()
         return [_incident(r) for r in rows]
 
+    def set_ai(self, incident_id: int, state: AiState, attempts: int | None = None) -> None:
+        """KI-Status eines Vorfalls setzen; ``PENDING`` beginnt die Fehlversuche bei null."""
+        if attempts is None and state is AiState.PENDING:
+            attempts = 0
+        if attempts is None:
+            self._db.execute("UPDATE incidents SET ai = ? WHERE id = ?", (state.value, incident_id))
+        else:
+            self._db.execute(
+                "UPDATE incidents SET ai = ?, ai_attempts = ? WHERE id = ?",
+                (state.value, attempts, incident_id),
+            )
+
+    def ai_state(self, incident_id: int) -> tuple[AiState, int] | None:
+        """KI-Status und bisherige Fehlversuche eines Vorfalls."""
+        row = self._db.execute(
+            "SELECT ai, ai_attempts FROM incidents WHERE id = ?", (incident_id,)
+        ).fetchone()
+        return (AiState(row[0]), int(row[1])) if row else None
+
+    def pending_assessments(self) -> list[tuple[Incident, int]]:
+        """Vorfälle, deren KI-Bewertung aussteht, mit ihren Fehlversuchen.
+
+        Erstversuche vor Wiederholungen, darin wichtigste und älteste zuerst.
+        """
+        rows = self._db.execute(
+            "SELECT * FROM incidents WHERE ai = ? ORDER BY ai_attempts, severity DESC, updated_at",
+            (AiState.PENDING.value,),
+        ).fetchall()
+        return [(_incident(r), int(r["ai_attempts"])) for r in rows]
+
     def delete_incidents(self, device_mac: str, rules: frozenset[str]) -> int:
         """Vorfälle eines Geräts zu bestimmten Regeln löschen (z. B. bei Firmengeräten)."""
         if not rules:
@@ -701,6 +741,11 @@ class Store:
                 a.summary, json.dumps(a.reasons, ensure_ascii=False),
             ),
         )  # fmt: skip
+        # Auch eine Bewertung von Hand erledigt die vorgemerkte (#116).
+        self._db.execute(
+            "UPDATE incidents SET ai = ? WHERE id = ? AND ai = ?",
+            (AiState.DONE.value, a.incident_id, AiState.PENDING.value),
+        )
 
     def assessment(self, incident_id: int) -> Assessment | None:
         row = self._db.execute(
