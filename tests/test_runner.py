@@ -220,3 +220,19 @@ def test_incomplete_dns_is_recorded_separately(store: Store) -> None:
     assert store.cursor("runner:last_incomplete") == "dns"
     assert store.events(limit=5)[0].tag == "source_incomplete"
     assert phone.texts == ["Aluco: Daten von dns unvollständig"]
+
+
+def test_block_drift_is_pushed_without_device_name(store: Store) -> None:
+    """#114: Abweichung bei einer Sperre → eine Push-Meldung ohne Gerätenamen."""
+    from aluco.quarantine import disconnect
+    from tests.test_opnsense import FakeBlocker, _incident_for
+
+    blocker = FakeBlocker()
+    disconnect(store, blocker, _incident_for(store, name="Kinderzimmer-TV"))
+    blocker.ips.clear()
+    phone = Phone()
+    runner = Runner(store, [], [], notifier=phone, blocker=blocker)
+    runner.run_once(now=T0)
+    runner.run_once(now=T0 + timedelta(minutes=5))
+    assert phone.texts == ["Aluco: Abweichung bei einer Gerätesperre"]
+    assert "Kinderzimmer" not in phone.texts[0]

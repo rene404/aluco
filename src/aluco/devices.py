@@ -8,12 +8,34 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 
+from aluco.i18n import _
 from aluco.model import BEHAVIOUR_RULES, Device, EventKind, TrustLevel, normalize_mac
 from aluco.store import Store
 
 
 class DeviceNotFoundError(LookupError):
     pass
+
+
+class DeviceBlockedError(ValueError):
+    """Ein getrenntes Gerät kann nicht geschützt oder Firmengerät werden (#114)."""
+
+
+def _refuse_if_blocked(store: Store, device: Device, *, protect: bool, company: bool) -> None:
+    """ "Geschützt und getrennt" darf nicht entstehen – erst freigeben.
+
+    Nur der Wechsel wird abgelehnt: ein Altfall, der schon so besteht, bleibt bearbeitbar.
+    """
+    becomes_protected = protect and not device.protected
+    becomes_company = company and not device.is_company
+    if (becomes_protected or becomes_company) and store.block(device.mac) is not None:
+        raise DeviceBlockedError(
+            _(
+                "{label} ist getrennt – erst freigeben, dann schützen oder als Firmengerät "
+                "einstufen.",
+                label=device.label,
+            )
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -35,24 +57,49 @@ def _get(store: Store, mac: str) -> Device:
 def set_trust(store: Store, mac: str, trust: TrustLevel) -> TrustChange:
     with store.transaction():
         device = _get(store, mac)
-        updated = store.save_device(replace(device, trust=trust))
-        domains = incidents = 0
-        if trust is TrustLevel.COMPANY:
-            domains = store.delete_device_domains(device.mac)
-            store.delete_device_assessments(device.mac)  # Bewertungen nennen Verhalten
-            incidents = store.delete_incidents(device.mac, BEHAVIOUR_RULES)
-            store.delete_device_stats(device.mac)
-            store.delete_agent(device.mac)  # auf Firmengeräten läuft nie ein Agent
-            # Vorfall-Ereignisse nennen z. B. angefragte Domains → ebenfalls entfernen.
-            store.delete_device_events(
-                device.mac, frozenset({EventKind.INCIDENT, EventKind.INCIDENT_STATUS})
-            )
+        _refuse_if_blocked(store, device, protect=False, company=trust is TrustLevel.COMPANY)
+        return _apply_trust(store, device, trust)
+
+
+def _apply_trust(store: Store, device: Device, trust: TrustLevel) -> TrustChange:
+    updated = store.save_device(replace(device, trust=trust))
+    domains = incidents = 0
+    if trust is TrustLevel.COMPANY:
+        domains = store.delete_device_domains(device.mac)
+        store.delete_device_assessments(device.mac)  # Bewertungen nennen Verhalten
+        incidents = store.delete_incidents(device.mac, BEHAVIOUR_RULES)
+        store.delete_device_stats(device.mac)
+        store.delete_agent(device.mac)  # auf Firmengeräten läuft nie ein Agent
+        # Vorfall-Ereignisse nennen z. B. angefragte Domains → ebenfalls entfernen.
+        store.delete_device_events(
+            device.mac, frozenset({EventKind.INCIDENT, EventKind.INCIDENT_STATUS})
+        )
     return TrustChange(updated, device.trust, domains, incidents)
+
+
+def update_device(
+    store: Store, mac: str, *, name: str, protected: bool, notes: str, trust: TrustLevel
+) -> TrustChange:
+    """Formular der Geräteseite: alles oder nichts (#114) – erst prüfen, dann speichern."""
+    with store.transaction():
+        device = _get(store, mac)
+        _refuse_if_blocked(store, device, protect=protected, company=trust is TrustLevel.COMPANY)
+        device = store.save_device(
+            replace(
+                device,
+                name=name.strip()[:100] or None,
+                protected=protected,
+                notes=notes.strip()[:2000],
+            )
+        )
+        return _apply_trust(store, device, trust)
 
 
 def set_protected(store: Store, mac: str, protected: bool) -> Device:
     with store.transaction():
-        return store.save_device(replace(_get(store, mac), protected=protected))
+        device = _get(store, mac)
+        _refuse_if_blocked(store, device, protect=protected, company=False)
+        return store.save_device(replace(device, protected=protected))
 
 
 def set_name(store: Store, mac: str, name: str | None) -> Device:
