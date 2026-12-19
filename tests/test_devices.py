@@ -138,7 +138,11 @@ def _laptop_with_everything(store: Store) -> None:
     from aluco.incidents import IncidentService
     from aluco.model import RULE_HOLDS_BEHAVIOUR, Event, EventKind, Finding, Severity
 
-    store.save_device(Device(mac=MAC_A, first_seen=T0, last_seen=T0, ip=IP_A, name="Laptop"))
+    store.save_device(
+        Device(
+            mac=MAC_A, first_seen=T0, last_seen=T0, ip=IP_A, name="Laptop", trust=TrustLevel.KNOWN
+        )
+    )
     service = IncidentService(store)
     service.ingest(
         Finding(rule="new_device", severity=Severity.LOW, title="Neues Gerät", device_mac=MAC_A),

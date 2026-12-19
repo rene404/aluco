@@ -13,10 +13,13 @@ from __future__ import annotations
 
 import contextlib
 import json
+from dataclasses import replace
 from datetime import datetime, timedelta
+from pathlib import Path
 from typing import Any
 
 import pytest
+from starlette.testclient import TestClient
 
 from aluco.adapters.base import AdapterError
 from aluco.ai import Assessment, Judgement, assess_incident
@@ -26,6 +29,7 @@ from aluco.incidents import IncidentService, TransitionError
 from aluco.model import (
     BEHAVIOUR_RULES,
     AiState,
+    Device,
     DeviceSighting,
     DnsQuery,
     Finding,
@@ -40,6 +44,7 @@ from aluco.rules import KnownBadDomainRule, NewlyRegisteredDomainRule, default_d
 from aluco.runner import Runner
 from aluco.store import Store
 from aluco.threatintel import Match
+from aluco.web import WebConfig, create_app
 from tests.conftest import IP_A, IP_B, MAC_A, MAC_B, T0
 
 MAC_C = "00:00:5e:00:53:04"
@@ -283,8 +288,8 @@ def test_t02_second_adapter_cannot_be_disconnected(store: Store, reuse_ip: bool)
 @pytest.mark.parametrize(
     "new_trust",
     [
-        pytest.param(TrustLevel.UNKNOWN, marks=violates("bugfix/policy-use")),
-        TrustLevel.COMPANY,  # besteht schon heute: Verhaltensvorfälle werden gelöscht
+        TrustLevel.UNKNOWN,
+        TrustLevel.COMPANY,  # bestand schon in 0.8.1: Verhaltensvorfälle werden gelöscht
     ],
 )
 def test_t03_queued_work_is_rechecked_before_use(store: Store, new_trust: TrustLevel) -> None:
@@ -478,3 +483,65 @@ def test_t07_released_private_device_keeps_working(store: Store) -> None:
     assert firewall.block_calls == [IP_A]
     block = store.block(MAC_A)
     assert block is not None and block["ip"] == IP_A
+
+
+# --- Gäste: Listentreffer ja, Surfverhalten nein ---------------------------------------
+
+
+def test_guest_gets_list_matches_only(store: Store) -> None:
+    engine = _engine(store)
+    engine.process([_seen(MAC_A, T0, IP_A)], now=T0, learn_only=True)
+    set_trust(store, MAC_A, TrustLevel.GUEST)
+    at = T0 + MINUTE
+    result = engine.process([_seen(MAC_A, at, IP_A)], _queries(IP_A, at), now=at)
+
+    assert [i.rule for i in result.alerts] == ["bad_domain"]  # nicht: neu registrierte Domain
+    _no_device_dns(store, MAC_A)
+    assessor, inbox = Assessor(), Inbox()
+    Runner(store, [], [], notifier=inbox, assessor=assessor).run_once(now=at)
+    assert assessor.contexts == []  # keine KI für fremde Privatgeräte
+    assert [i.rule for i in inbox.sent] == ["bad_domain"]
+
+
+# --- Altbestand: Daten aus der Zeit vor der Einstufung oder vor dem Update -------------
+
+
+def test_stored_data_of_unclassified_device_stays_hidden_until_classified(
+    store: Store, tmp_path: Path
+) -> None:
+    """Gesperrt, nicht gelöscht: nichts wird angezeigt, bewertet oder gemeldet."""
+    path = tmp_path / "a.db"
+    s = Store(path)
+    engine = _engine(s)
+    engine.process([_seen(MAC_A, T0, IP_A)], now=T0, learn_only=True)
+    set_trust(s, MAC_A, TrustLevel.KNOWN)
+    blocked = DnsQuery(client_ip=IP_A, domain="ads.example", at=T0, blocked=True)
+    engine.process([_seen(MAC_A, T0, IP_A)], [*_queries(IP_A, T0), blocked], now=T0)
+    assert {i.rule for i in s.incidents()} == {"bad_domain", "newly_registered_domain"}
+    assert s.top_blocked_domains(T0 - timedelta(days=1)) == [("ads.example", 1)]
+    s.save_device(replace(_device(s, MAC_A), trust=TrustLevel.UNKNOWN))  # wie vor dem Update
+
+    assert s.incidents() == []
+    assert s.device_domains(MAC_A)  # liegt weiter in der Datenbank
+    since = T0 - timedelta(days=1)
+    assert s.top_devices(since) == [] and s.dns_hourly_by_device(since) == {}
+    assert s.top_blocked_domains(since) == []
+    s.close()
+    client = TestClient(create_app(WebConfig(db_path=path, password="x" * 12)))
+    client.post("/login", data={"password": "x" * 12}, headers={"Origin": "http://testserver"})
+    for page in (f"/devices/{MAC_A}", "/devices", "/incidents", "/"):
+        html = client.get(page).text
+        assert LISTED not in html and RECENT not in html and "second.example" not in html
+        assert "ads.example" not in html
+    assert "Noch nicht eingestuft" in client.get(f"/devices/{MAC_A}").text
+
+    s = Store(path)
+    set_trust(s, MAC_A, TrustLevel.KNOWN)
+    assert {i.rule for i in s.incidents()} == {"bad_domain", "newly_registered_domain"}
+    s.close()
+
+
+def _device(store: Store, mac: str) -> Device:
+    device = store.device(mac)
+    assert device is not None
+    return device

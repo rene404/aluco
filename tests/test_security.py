@@ -199,6 +199,7 @@ class Boom:
 
 def test_unexpected_ai_error_becomes_assessment_error(store: Store) -> None:
     Engine(store).process(sightings=[DeviceSighting(mac=MAC_A, at=T0)], now=T0)
+    set_trust(store, MAC_A, TrustLevel.KNOWN)
     [incident] = store.incidents()
     with pytest.raises(AssessmentError, match="ValueError"):
         assess_incident(store, Boom(), incident.id or 0)

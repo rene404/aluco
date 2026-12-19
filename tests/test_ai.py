@@ -166,6 +166,8 @@ def test_assess_and_store_and_cascade(store: Store) -> None:
     Engine(store).process(sightings=[DeviceSighting(mac=MAC_A, at=T0, ip=IP_A)], now=T0)
     [incident] = store.incidents()
     assert incident.id is not None
+    assert assess_incident(store, FakeAssessor(), incident.id, now=T0) is None  # nicht eingestuft
+    set_trust(store, MAC_A, TrustLevel.KNOWN)
     a = assess_incident(store, FakeAssessor(), incident.id, now=T0)
     assert isinstance(a, Assessment) and store.assessment(incident.id) == a
     # Erledigt + Frist abgelaufen → Vorfall und Bewertung weg
@@ -222,11 +224,38 @@ class Devices:
         return [DeviceSighting(mac=m, at=T0) for m in self.macs]
 
 
-def test_runner_assesses_new_incidents_with_limit(store: Store) -> None:
+def _listed_domain(store: Store, mac: str) -> None:
+    """Ein Vorfall, den die KI bewerten darf: Listentreffer eines eingestuften Geräts."""
+    from aluco.incidents import IncidentService
+    from aluco.model import Finding
+
+    IncidentService(store).ingest(
+        Finding("bad_domain", Severity.HIGH, "evil.example", device_mac=mac, key="evil.example"),
+        at=T0,
+    )
+
+
+def test_runner_skips_new_device_of_unclassified_device(store: Store) -> None:
+    """Ein neues Gerät ist nie eingestuft: keine KI, Push ohne Namen und Adresse."""
     devices, inbox, assessor = Devices(MAC_A), Inbox(), FakeAssessor()
+    runner = Runner(store, [devices], [], notifier=inbox, assessor=assessor)
+    runner.run_once(now=T0)  # Lernlauf
+    devices.macs.append(MAC_B)
+    summary = runner.run_once(now=T0)
+    assert summary.assessed == 0 and assessor.contexts == []
+    assert store.pending_assessments() == []  # abgehakt, verbraucht kein Kontingent mehr
+    [(sent, assessment)] = inbox.sent
+    assert assessment is None and sent.device_mac is None and sent.details == {}
+    assert MAC_B not in sent.title
+
+
+def test_runner_assesses_new_incidents_with_limit(store: Store) -> None:
+    devices, inbox, assessor = Devices(MAC_A, MAC_B), Inbox(), FakeAssessor()
     runner = Runner(store, [devices], [], notifier=inbox, assessor=assessor, ai_max_per_run=1)
     runner.run_once(now=T0)  # Lernlauf
-    devices.macs += [MAC_B, "00:00:5e:00:53:09"]
+    for mac in (MAC_A, MAC_B):
+        set_trust(store, mac, TrustLevel.KNOWN)
+        _listed_domain(store, mac)
     summary = runner.run_once(now=T0)
     assert summary.assessed == 1 and len(assessor.contexts) == 1
     assert len(inbox.sent) == 2
@@ -237,7 +266,8 @@ def test_runner_survives_ai_errors(store: Store) -> None:
     devices, inbox = Devices(MAC_A), Inbox()
     runner = Runner(store, [devices], [], notifier=inbox, assessor=FakeAssessor(fail=True))
     runner.run_once(now=T0)
-    devices.macs.append(MAC_B)
+    set_trust(store, MAC_A, TrustLevel.KNOWN)
+    _listed_domain(store, MAC_A)
     summary = runner.run_once(now=T0)
     assert summary.ai_errors == ["Kontingent erschöpft"]
     assert len(inbox.sent) == 1 and inbox.sent[0][1] is None
@@ -269,6 +299,7 @@ def _web(tmp_path: Path, assessor: Any) -> tuple[TestClient, int]:
     path = tmp_path / "a.db"
     s = Store(path)
     Engine(s).process(sightings=[DeviceSighting(mac=MAC_A, at=T0, ip=IP_A)], now=T0)
+    set_trust(s, MAC_A, TrustLevel.KNOWN)
     incident_id = s.incidents()[0].id or 0
     s.close()
     client = TestClient(
@@ -308,9 +339,17 @@ def _store_with_history() -> tuple[Store, int]:
 
     s = Store()
     s.save_device(
-        Device(mac=MAC_A, first_seen=T0, last_seen=T0, ip=IP_A, hostname="alex-mbp", name="Alex")
+        Device(
+            mac=MAC_A,
+            first_seen=T0,
+            last_seen=T0,
+            ip=IP_A,
+            hostname="alex-mbp",
+            name="Alex",
+            trust=TrustLevel.KNOWN,
+        )
     )
-    s.save_device(Device(mac=MAC_B, first_seen=T0, last_seen=T0))
+    s.save_device(Device(mac=MAC_B, first_seen=T0, last_seen=T0, trust=TrustLevel.KNOWN))
     svc = IncidentService(s)
 
     def add(rule: str, minutes: float, mac: str = MAC_A, key: str = "") -> int:
@@ -445,7 +484,7 @@ def test_guard_leaves_normal_data_alone(text: str) -> None:
 
 def test_assess_incident_applies_guard() -> None:
     s = Store()
-    s.save_device(Device(mac=MAC_A, first_seen=T0, last_seen=T0))
+    s.save_device(Device(mac=MAC_A, first_seen=T0, last_seen=T0, trust=TrustLevel.KNOWN))
     from aluco.incidents import IncidentService
     from aluco.model import Finding
 
