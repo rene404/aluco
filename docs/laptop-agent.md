@@ -48,11 +48,12 @@ The device detail shows a **Traffic** section with the top programs and the conn
 ## Setup
 
 1. Install osquery: `brew install --cask osquery`
-2. Create an agent on the Aluco server – the token is shown **only once**:
+2. Classify the laptop as `known` (dashboard under **Devices**, or `aluco device set-trust <MAC> known`). Aluco accepts an agent only on a `known` device and rejects its reports for as long as the device has another trust level.
+3. Create an agent on the Aluco server – the token is shown **only once**:
    ```sh
    docker compose exec aluco python -m aluco agent add "<device name or MAC>"
    ```
-3. On the Mac (from the repo):
+4. On the Mac (from the repo):
    ```sh
    sudo agent/install.sh http://<server>:8088 <TOKEN>
    ```

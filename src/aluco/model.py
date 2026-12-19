@@ -9,7 +9,7 @@ from __future__ import annotations
 import hashlib
 import re
 from dataclasses import dataclass, field, replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from enum import IntEnum, StrEnum
 
 _CONTROL_RE = re.compile(r"[\x00-\x1f\x7f-\x9f]")
@@ -28,6 +28,16 @@ def clean_text(value: str | None, max_len: int = 200) -> str | None:
         return None
     cleaned = _CONTROL_RE.sub("", value).strip()[:max_len]
     return cleaned or None
+
+
+# Wie lange nach der letzten Sichtung eine IP noch als die des Geräts gilt.
+STALE_AFTER = timedelta(hours=2)
+
+
+def address_confirmed(device: Device, at: datetime) -> bool:
+    """Hält das Gerät seine IP noch? Offline oder lange nicht gesehen: womöglich abgegeben
+    (DHCP) – z. B. an ein Firmengerät."""
+    return device.online is not False and at - device.last_seen <= STALE_AFTER
 
 
 def is_local_name(domain: str) -> bool:
@@ -97,6 +107,24 @@ RULE_HOLDS_BEHAVIOUR: dict[str, bool] = {
     "agent_upload": True,
 }
 BEHAVIOUR_RULES = frozenset(r for r, holds in RULE_HOLDS_BEHAVIOUR.items() if holds)
+
+
+class BlockOrigin(StrEnum):
+    """Woher der Eintrag einer Sperre im Firewall-Alias stammt.
+
+    Nur einen Eintrag, den Aluco nachweislich selbst gesetzt hat, darf Aluco auch von selbst
+    wieder entfernen.
+    """
+
+    ALUCO = "aluco"  # die Adresse stand vor dem Trennen nicht im Alias
+    PREEXISTING = "preexisting"  # stand schon dort, z. B. von Hand eingetragen
+    LEGACY = "legacy"  # Sperre aus der Zeit vor Schema v13, Herkunft ungeklärt
+
+
+class BlockState(StrEnum):
+    ACTIVE = "active"
+    CONFLICT = "conflict"  # ein anderes Gerät hält die Adresse, Auflösung nur von Hand
+    RELEASE_FAILED = "release_failed"  # Entfernen aus dem Alias ist gescheitert
 
 
 class NotifyState(StrEnum):

@@ -49,7 +49,9 @@ NO_LEARN = AgentSettings(learn_hours=0)  # nur der erste Bericht lernt
 
 @pytest.fixture
 def laptop(store: Store) -> Store:
-    store.save_device(Device(mac=MAC_A, first_seen=T0, last_seen=T0, name="Laptop"))
+    store.save_device(
+        Device(mac=MAC_A, first_seen=T0, last_seen=T0, name="Laptop", trust=TrustLevel.KNOWN)
+    )
     store.add_agent(MAC_A, hash_token("x" * 30), T0)
     return store
 
@@ -133,8 +135,20 @@ def test_unknown_posture_is_not_an_incident(laptop: Store) -> None:
 def test_company_device_cannot_report(laptop: Store) -> None:
     set_trust(laptop, MAC_A, TrustLevel.COMPANY)
     assert laptop.agent(MAC_A) is None  # Agent beim Markieren entfernt
-    with pytest.raises(AgentError, match="Firmengerät"):
+    with pytest.raises(AgentError, match="kein Agent"):
         process_report(laptop, MAC_A, REPORT, now=T0)
+
+
+@pytest.mark.parametrize("trust", [TrustLevel.UNKNOWN, TrustLevel.GUEST, TrustLevel.IOT], ids=str)
+def test_only_known_devices_can_report(laptop: Store, trust: TrustLevel) -> None:
+    """Ein bestehender Agent wird abgewiesen, bis das Gerät wieder als bekannt eingestuft ist."""
+    process_report(laptop, MAC_A, REPORT, now=T0)
+    set_trust(laptop, MAC_A, trust)
+    with pytest.raises(AgentError, match="kein Agent"):
+        process_report(laptop, MAC_A, report(listening=[]), now=T0)
+    assert laptop.agent(MAC_A) is not None  # bleibt eingerichtet
+    set_trust(laptop, MAC_A, TrustLevel.KNOWN)
+    process_report(laptop, MAC_A, REPORT, now=T0)
 
 
 # --- API ------------------------------------------------------------------------
@@ -144,7 +158,9 @@ def test_company_device_cannot_report(laptop: Store) -> None:
 def api(tmp_path: Path) -> tuple[TestClient, str, Path]:
     path = tmp_path / "a.db"
     s = Store(path)
-    s.save_device(Device(mac=MAC_A, first_seen=T0, last_seen=T0, name="Laptop"))
+    s.save_device(
+        Device(mac=MAC_A, first_seen=T0, last_seen=T0, name="Laptop", trust=TrustLevel.KNOWN)
+    )
     token, token_hash = new_token()
     s.add_agent(MAC_A, token_hash, T0)
     s.close()
@@ -201,7 +217,11 @@ def test_cli_agent_add_list_remove(
     path = tmp_path / "a.db"
     monkeypatch.setenv("ALUCO_DB_PATH", str(path))
     s = Store(path)
-    s.save_device(Device(mac=MAC_A, first_seen=T0, last_seen=T0, name="Laptop Wohnzimmer"))
+    s.save_device(
+        Device(
+            mac=MAC_A, first_seen=T0, last_seen=T0, name="Laptop Wohnzimmer", trust=TrustLevel.KNOWN
+        )
+    )
     s.save_device(
         Device(
             mac=MAC_B, first_seen=T0, last_seen=T0, name="Arbeitsrechner", trust=TrustLevel.COMPANY
@@ -214,7 +234,7 @@ def test_cli_agent_add_list_remove(
     assert s.agent_by_token_hash(hash_token(token)) is not None
     s.close()
     assert main(["agent", "add", MAC_B]) == 1
-    assert "Firmengeräte" in capsys.readouterr().err
+    assert "nur Geräte der Stufe „bekannt“" in capsys.readouterr().err
     assert main(["agent", "list"]) == 0 and MAC_A in capsys.readouterr().out
     assert main(["agent", "remove", MAC_A]) == 0 and "entfernt" in capsys.readouterr().out
 
@@ -381,7 +401,9 @@ def test_web_config_reads_agent_settings() -> None:
 def test_migration_v8_marks_kinds_with_items_as_learned(tmp_path: Path) -> None:
     path = tmp_path / "old.db"
     s = Store(path)
-    s.save_device(Device(mac=MAC_A, first_seen=T0, last_seen=T0, name="Laptop"))
+    s.save_device(
+        Device(mac=MAC_A, first_seen=T0, last_seen=T0, name="Laptop", trust=TrustLevel.KNOWN)
+    )
     s.add_agent(MAC_A, hash_token("x" * 30), T0)
     process_report(s, MAC_A, report(autostart=[]), now=T0)
     undo_since_v10(s._db)

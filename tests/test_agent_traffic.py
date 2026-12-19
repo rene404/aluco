@@ -256,7 +256,9 @@ def test_device_page_shows_traffic(tmp_path: Path) -> None:
     db = tmp_path / "a.db"
     s = Store(db)
     now = utcnow()
-    s.save_device(Device(mac=MAC_A, first_seen=now, last_seen=now, name="Laptop"))
+    s.save_device(
+        Device(mac=MAC_A, first_seen=now, last_seen=now, name="Laptop", trust=TrustLevel.KNOWN)
+    )
     s.add_agent(MAC_A, hash_token("x" * 30), now)
     s.record_connection(MAC_A, "curl", "198.51.100.7", 443, "tcp", now)
     s.add_traffic(MAC_A, now, "curl", 2048, 3 * MB)

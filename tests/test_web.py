@@ -32,6 +32,8 @@ def db(tmp_path: Path) -> Path:
     from aluco.devices import set_trust
 
     set_trust(s, MAC_A, TrustLevel.IOT)
+    # Lernphase für "neue Domain" beginnt mit der ersten gespeicherten Domain.
+    engine.process(queries=[DnsQuery(client_ip=IP_A, domain="baseline.example", at=T0)], now=T0)
     later = T0 + timedelta(days=10)
     engine.process(
         sightings=[
@@ -159,10 +161,10 @@ def test_mark_company_deletes_domains(client: TestClient, db: Path) -> None:
         headers=ORIGIN,
     )
     assert r.status_code == 303
-    assert r.headers["location"] == f"/devices/{MAC_A}?saved=1&deleted=1-1"
+    assert r.headers["location"] == f"/devices/{MAC_A}?saved=1&deleted=2-1"
 
     detail = client.get(r.headers["location"]).text
-    assert "1 gespeicherte Domains und 1 Vorfälle gelöscht" in detail
+    assert "2 gespeicherte Domains und 1 Vorfälle gelöscht" in detail
     assert "tracker.example" not in detail
     assert "keine Domains und keine DNS-Statistik" in detail
     s = Store(db)

@@ -14,6 +14,8 @@ from aluco.ai import Assessment
 from aluco.model import (
     BEHAVIOUR_RULES,
     AiState,
+    BlockOrigin,
+    BlockState,
     Device,
     Event,
     EventKind,
@@ -25,8 +27,9 @@ from aluco.model import (
     Severity,
     TrustLevel,
 )
+from aluco.policy import DNS_TRUST, NO_BEHAVIOUR
 
-SCHEMA_VERSION = 12
+SCHEMA_VERSION = 13
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS devices (
@@ -264,10 +267,22 @@ ALTER TABLE incidents ADD COLUMN ai_attempts INTEGER NOT NULL DEFAULT 0;
 CREATE INDEX IF NOT EXISTS incidents_ai_pending ON incidents(ai) WHERE ai = 'pending';
 """
 
+# v13: Eine Sperre gehört zu einer Adresse, nicht nur zu einem Gerät. Herkunft und Zustand je
+# Sperre; bestehende Sperren gelten als "legacy" (Herkunft ungeklärt), Aluco entfernt sie nie
+# von selbst. Dazu die zuletzt abgegebene Adresse je Gerät: Die Adresse, die ein geschütztes
+# Gerät zuletzt hielt, wird nicht gesperrt. Nur neue Spalten, bestehende Daten bleiben.
+_SCHEMA_V13 = """
+ALTER TABLE blocks ADD COLUMN origin TEXT NOT NULL DEFAULT 'legacy';
+ALTER TABLE blocks ADD COLUMN state TEXT NOT NULL DEFAULT 'active';
+ALTER TABLE devices ADD COLUMN last_ip TEXT;
+ALTER TABLE devices ADD COLUMN last_ip_at TEXT;
+CREATE INDEX IF NOT EXISTS devices_last_ip ON devices(last_ip) WHERE last_ip IS NOT NULL;
+"""
+
 _MIGRATIONS = {
     1: _SCHEMA, 2: _SCHEMA_V2, 3: _SCHEMA_V3, 4: _SCHEMA_V4, 5: _SCHEMA_V5, 6: _SCHEMA_V6,
     7: _SCHEMA_V7, 8: _SCHEMA_V8, 9: _SCHEMA_V9, 10: _SCHEMA_V10, 11: _SCHEMA_V11,
-    12: _SCHEMA_V12,
+    12: _SCHEMA_V12, 13: _SCHEMA_V13,
 }  # fmt: skip
 
 
@@ -292,7 +307,30 @@ def _dt(value: str) -> datetime:
 # Verteidigung in der Tiefe (#112): Verhaltens-Vorfälle von Firmengeräten nie ausliefern,
 # auch wenn beim Umstellen etwas übrig geblieben wäre. Nur feste Regelnamen, keine Eingaben.
 _BEHAVIOUR_LIST = ",".join(f"'{r}'" for r in sorted(BEHAVIOUR_RULES))
-_HIDE_COMPANY_BEHAVIOUR = f"NOT (rule IN ({_BEHAVIOUR_LIST}) AND device_mac IN (SELECT mac FROM devices WHERE trust = 'company'))"  # noqa: E501, S608
+_NO_BEHAVIOUR_LIST = ",".join(f"'{t.value}'" for t in sorted(NO_BEHAVIOUR))
+# Firmengeräte (#112) und nicht eingestufte Geräte: Verhaltens-Vorfälle nie anzeigen.
+_HIDE_COMPANY_BEHAVIOUR = f"NOT (rule IN ({_BEHAVIOUR_LIST}) AND device_mac IN (SELECT mac FROM devices WHERE trust IN ({_NO_BEHAVIOUR_LIST})))"  # noqa: E501, S608
+# Auswertungen über alle Geräte (aktivste Geräte, meistblockierte Domains): nur Daten von
+# Geräten, deren DNS-Daten freigegeben sind – gespeicherte Altdaten anderer bleiben außen vor.
+_DNS_TRUST_LIST = ",".join(f"'{t.value}'" for t in sorted(DNS_TRUST))
+_DNS_RELEASED = f"mac IN (SELECT mac FROM devices WHERE trust IN ({_DNS_TRUST_LIST}))"  # noqa: S608
+# Chronik: Vorfall-Ereignisse nennen z. B. angefragte Domains. Für Firmengeräte und nicht
+# eingestufte Geräte bleibt nur sichtbar, was nachweislich kein Verhalten zeigt: Ereignisse
+# zu einem Vorfall ohne Verhaltensbezug ("neues Gerät") und Meldungen zur Firewallsperre.
+_HIDE_BEHAVIOUR_EVENTS = f"""NOT (
+    kind IN ('incident', 'incident_status')
+    AND device_mac IS NOT NULL
+    AND device_mac IN (SELECT mac FROM devices WHERE trust IN ({_NO_BEHAVIOUR_LIST}))
+    AND tag NOT IN ('released', 'block_missing', 'block_protected', 'block_released',
+                    'block_conflict', 'release_failed')
+    AND NOT EXISTS (
+        SELECT 1 FROM incidents i
+        WHERE i.device_mac = events.device_mac
+          AND i.rule NOT IN ({_BEHAVIOUR_LIST})
+          AND i.title != ''
+          AND instr(events.title, i.title) > 0
+    )
+)"""  # noqa: S608
 
 
 class Store:
@@ -359,11 +397,30 @@ class Store:
         ).fetchone()
         return _device(row) if row else None
 
-    def release_ip(self, ip: str, keep_mac: str) -> int:
-        """IP gehört jetzt ``keep_mac``: bei allen anderen Geräten entfernen (DHCP-Wechsel)."""
+    def release_ip(self, ip: str, keep_mac: str, at: datetime) -> int:
+        """IP gehört jetzt ``keep_mac``: bei allen anderen Geräten entfernen (DHCP-Wechsel).
+
+        Wer sie abgibt, behält sie als zuletzt gehaltene Adresse vermerkt.
+        """
         return self._db.execute(
-            "UPDATE devices SET ip = NULL WHERE ip = ? AND mac != ?", (ip, keep_mac)
+            "UPDATE devices SET ip = NULL, last_ip = ip, last_ip_at = ? WHERE ip = ? AND mac != ?",
+            (_ts(at), ip, keep_mac),
         ).rowcount
+
+    def note_former_ip(self, mac: str, ip: str, at: datetime) -> None:
+        """Ein Gerät hat selbst die Adresse gewechselt: die alte vermerken."""
+        self._db.execute(
+            "UPDATE devices SET last_ip = ?, last_ip_at = ? WHERE mac = ?", (ip, _ts(at), mac)
+        )
+
+    def former_holders(self, ip: str) -> list[Device]:
+        """Geräte, die ``ip`` zuletzt hielten und sie abgegeben haben, jüngste Abgabe zuerst."""
+        rows = self._db.execute(
+            "SELECT * FROM devices WHERE last_ip = ? AND (ip IS NULL OR ip != ?) "
+            "ORDER BY last_ip_at DESC",
+            (ip, ip),
+        ).fetchall()
+        return [_device(r) for r in rows]
 
     def devices(self) -> list[Device]:
         rows = self._db.execute("SELECT * FROM devices ORDER BY last_seen DESC").fetchall()
@@ -405,6 +462,13 @@ class Store:
             (_ts(at), mac, domain),
         )
         return False
+
+    def first_domain_at(self, mac: str) -> datetime | None:
+        """Seit wann Aluco Domains dieses Geräts kennt; None ohne gespeicherte Domain."""
+        row = self._db.execute(
+            "SELECT min(first_seen) FROM device_domains WHERE mac = ?", (mac,)
+        ).fetchone()
+        return _dt(row[0]) if row[0] else None
 
     def device_domains(self, mac: str) -> list[str]:
         rows = self._db.execute(
@@ -450,7 +514,7 @@ class Store:
         """Pro Gerät: Stunde → Anfragen (für Mini-Verläufe)."""
         out: dict[str, dict[datetime, int]] = {}
         rows = self._db.execute(
-            "SELECT mac, hour, total FROM dns_hourly WHERE hour >= ? AND mac != ''",
+            f"SELECT mac, hour, total FROM dns_hourly WHERE hour >= ? AND {_DNS_RELEASED}",  # noqa: S608
             (hour_key(since),),
         ).fetchall()
         for mac, hour, total in rows:
@@ -459,7 +523,7 @@ class Store:
 
     def top_devices(self, since: datetime, limit: int = 5) -> list[tuple[str, int]]:
         rows = self._db.execute(
-            "SELECT mac, sum(total) AS n FROM dns_hourly WHERE hour >= ? AND mac != '' "
+            f"SELECT mac, sum(total) AS n FROM dns_hourly WHERE hour >= ? AND {_DNS_RELEASED} "  # noqa: S608
             "GROUP BY mac ORDER BY n DESC LIMIT ?",
             (hour_key(since), limit),
         ).fetchall()
@@ -467,7 +531,8 @@ class Store:
 
     def top_blocked_domains(self, since: datetime, limit: int = 5) -> list[tuple[str, int]]:
         rows = self._db.execute(
-            "SELECT domain, sum(blocked) AS n FROM domain_daily WHERE day >= ? "
+            "SELECT domain, sum(blocked) AS n FROM domain_daily "  # noqa: S608
+            f"WHERE day >= ? AND {_DNS_RELEASED} "
             "GROUP BY domain HAVING n > 0 ORDER BY n DESC LIMIT ?",
             (day_key(since), limit),
         ).fetchall()
@@ -524,7 +589,7 @@ class Store:
         device_mac: str | None = None,
         since: datetime | None = None,
     ) -> list[Event]:
-        sql = "SELECT * FROM events WHERE 1 = 1"
+        sql = f"SELECT * FROM events WHERE {_HIDE_BEHAVIOUR_EVENTS}"  # noqa: S608
         params: list[str | int] = []
         if kinds:
             sql += f" AND kind IN ({','.join('?' * len(kinds))})"
@@ -966,11 +1031,20 @@ class Store:
 
     # --- Getrennte Geräte (Firewall) -----------------------------------------------
 
-    def save_block(self, mac: str, ip: str, at: datetime, incident_id: int | None) -> None:
+    def save_block(
+        self,
+        mac: str,
+        ip: str,
+        at: datetime,
+        incident_id: int | None,
+        origin: BlockOrigin = BlockOrigin.LEGACY,
+    ) -> None:
+        """Sperre vermerken. Ohne Angabe gilt die Herkunft als ungeklärt – die vorsichtige
+        Annahme. Besteht die Sperre schon, ändert sich nur die Adresse, nie die Herkunft."""
         self._db.execute(
-            "INSERT INTO blocks (device_mac, ip, blocked_at, incident_id) VALUES (?, ?, ?, ?) "
-            "ON CONFLICT(device_mac) DO UPDATE SET ip = excluded.ip",
-            (mac, ip, _ts(at), incident_id),
+            "INSERT INTO blocks (device_mac, ip, blocked_at, incident_id, origin) "
+            "VALUES (?, ?, ?, ?, ?) ON CONFLICT(device_mac) DO UPDATE SET ip = excluded.ip",
+            (mac, ip, _ts(at), incident_id, origin.value),
         )
 
     def block(self, mac: str) -> dict[str, object] | None:
@@ -979,6 +1053,9 @@ class Store:
 
     def blocks(self) -> dict[str, dict[str, object]]:
         return {r["device_mac"]: _block(r) for r in self._db.execute("SELECT * FROM blocks")}
+
+    def set_block_state(self, mac: str, state: BlockState) -> None:
+        self._db.execute("UPDATE blocks SET state = ? WHERE device_mac = ?", (state.value, mac))
 
     def delete_block(self, mac: str) -> int:
         return self._db.execute("DELETE FROM blocks WHERE device_mac = ?", (mac,)).rowcount
@@ -1090,4 +1167,6 @@ def _block(r: sqlite3.Row) -> dict[str, object]:
         "ip": r["ip"],
         "blocked_at": _dt(r["blocked_at"]),
         "incident_id": r["incident_id"],
+        "origin": BlockOrigin(r["origin"]),
+        "state": BlockState(r["state"]),
     }

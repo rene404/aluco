@@ -111,7 +111,9 @@ EN: dict[str, str] = {
         "no name, no IP/MAC."
     ),
     "KI-Vorbewertung ist nicht aktiviert": "AI pre-assessment is not enabled",
-    "Firmengeräte werden nicht von der KI bewertet.": "Company devices are never assessed by the AI.",
+    "Dieses Gerät ist nicht für die KI-Bewertung freigegeben.": (
+        "This device is not released for AI assessment."
+    ),
     # --- Regeln -----------------------------------------------------------------------
     "Neues Gerät": "New device",
     "Neue Domain (IoT)": "New domain (IoT)",
@@ -287,6 +289,26 @@ EN: dict[str, str] = {
     "Agent": "Agent",
     "Getrennt – kein Internet": "Disconnected – no internet",
     "Nur passiv beobachtet – keine Aktivitätsdaten": "Observed passively only – no activity data",
+    "Gast – Aluco prüft Anfragen nur gegen Bedrohungslisten und speichert keine Domains und keine DNS-Statistik.": (
+        "Guest – Aluco only checks queries against threat lists and stores no domains "
+        "and no DNS statistics."
+    ),
+    "Noch nicht eingestuft – Aluco speichert keine Domains und keine DNS-Statistik und wertet nichts aus. Stufe das Gerät unten ein.": (
+        "Not classified yet – Aluco stores no domains and no DNS statistics and evaluates "
+        "nothing. Classify the device below."
+    ),
+    "Geräte einstufen": "Classify devices",
+    "{n} Gerät ist noch nicht eingestuft. Aluco speichert und wertet für dieses Gerät nichts aus, bis du es einstufst.": (
+        "{n} device has not been classified yet. Aluco stores and evaluates nothing for it "
+        "until you classify it."
+    ),
+    "{n} Geräte sind noch nicht eingestuft. Aluco speichert und wertet für diese Geräte nichts aus, bis du sie einstufst.": (
+        "{n} devices have not been classified yet. Aluco stores and evaluates nothing for "
+        "them until you classify them."
+    ),
+    "Neues Gerät im Netzwerk – im Dashboard einstufen": (
+        "New device on the network – classify it in the dashboard"
+    ),
     "DNS-Aktivität der letzten 24 Stunden": "DNS activity over the last 24 hours",
     "{n} offener Vorfall": "{n} open incident",
     "{n} offene Vorfälle": "{n} open incidents",
@@ -433,6 +455,22 @@ EN: dict[str, str] = {
     "{name} nicht erreichbar": "{name} unreachable",
     "Aluco: Abweichung bei einer Gerätesperre": "Aluco: mismatch in a device block",
     "Details in der Chronik.": "Details in the timeline.",
+    "{label}: Sperre aufgehoben, Adresse neu vergeben": "{label}: block lifted, address reassigned",
+    "IP {ip} hält jetzt {holder}. Aluco hat sie aus dem Quarantäne-Alias genommen und sperrt {label} nicht von selbst neu.": (
+        "IP {ip} is now held by {holder}. Aluco removed it from the quarantine alias and does "
+        "not block {label} again on its own."
+    ),
+    "ein anderes Gerät": "another device",
+    "{label}: Sperre ließ sich nicht aufheben": "{label}: block could not be lifted",
+    "IP {ip} hält jetzt {other}, steht aber weiter im Quarantäne-Alias. Aluco versucht es im nächsten Lauf erneut.": (
+        "IP {ip} is now held by {other} but is still in the quarantine alias. Aluco tries "
+        "again on the next run."
+    ),
+    "{label}: Sperre im Konflikt": "{label}: block in conflict",
+    "IP {ip}: {other}. Die Herkunft des Eintrags ist ungeklärt oder die neue Adresse nicht sicher – Aluco ändert an der Firewall nichts. In Aluco freigeben.": (
+        "IP {ip}: {other}. The origin of the entry is unknown or the new address is not "
+        "confirmed – Aluco changes nothing in the firewall. Release it in Aluco."
+    ),
     "{label}: Sperre fehlt in der Firewall": "{label}: block missing in the firewall",
     "IP {ip} steht nicht mehr im Quarantäne-Alias. Aluco sperrt nicht von selbst neu – in Aluco freigeben oder erneut trennen.": "IP {ip} is no longer in the quarantine alias. Aluco does not block again on its own – release or disconnect again in Aluco.",
     "{label}: geschützt, aber getrennt": "{label}: protected, but disconnected",
@@ -462,6 +500,24 @@ EN: dict[str, str] = {
     "Vorfall ohne Gerät kann nicht getrennt werden": "An incident without a device cannot be disconnected",
     "{label} ist geschützt (Schutzliste oder Firmengerät) und wird nie getrennt": (
         "{label} is protected (protected list or company device) and is never disconnected"
+    ),
+    "{label} ist noch nicht eingestuft – erst einstufen, dann trennen": (
+        "{label} has not been classified yet – classify it first, then disconnect"
+    ),
+    "{label} trägt denselben Hostnamen wie das geschützte Gerät {other} – wird nicht getrennt": (
+        "{label} has the same hostname as the protected device {other} – it is not disconnected"
+    ),
+    "Die Adresse von {label} ist nicht bestätigt (offline oder länger nicht "
+    "gesehen) – eine Sperre träfe womöglich ein anderes Gerät": (
+        "The address of {label} is not confirmed (offline or not seen for a while) – "
+        "a block might hit another device"
+    ),
+    "Die Adresse von {label} gehörte zuletzt dem geschützten Gerät {other} – wird nicht getrennt": (
+        "The address of {label} last belonged to the protected device {other} – "
+        "it is not disconnected"
+    ),
+    "Noch nicht eingestuft – erst einstufen, dann trennen": (
+        "Not classified yet – classify it first, then disconnect"
     ),
     "{old} → {new} ist nicht erlaubt": "{old} → {new} is not allowed",
     # --- KI-Kontext: zeitlicher Abstand (Teil 3) ----------------------------------------

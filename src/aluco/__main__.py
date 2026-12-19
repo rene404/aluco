@@ -23,6 +23,7 @@ from aluco import __version__
 from aluco.config import Config, ConfigError, db_path_from_env
 from aluco.devices import DeviceNotFoundError, set_name, set_protected, set_trust
 from aluco.model import Device, TrustLevel, normalize_mac, utcnow
+from aluco.policy import Action, allows
 from aluco.runner import build_runner
 from aluco.store import Store
 
@@ -256,8 +257,12 @@ def _agent_command(args: argparse.Namespace) -> int:
                 n = store.delete_agent(device.mac)
             print(f"{device.label}: {'Agent entfernt' if n else 'hatte keinen Agenten'}")
             return 0
-        if device.is_company:
-            print("Fehler: Firmengeräte bekommen keinen Agenten.", file=sys.stderr)
+        if not allows(device, Action.AGENT):
+            print(
+                "Fehler: Einen Agenten bekommen nur Geräte der Stufe „bekannt“ "
+                "(aluco device set-trust <MAC> known).",
+                file=sys.stderr,
+            )
             return 1
         token, token_hash = new_token()
         with store.transaction():

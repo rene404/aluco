@@ -61,6 +61,7 @@ from aluco.model import (
     normalize_mac,
     utcnow,
 )
+from aluco.policy import Action, allows
 from aluco.quarantine import Blocker, QuarantineError, disconnect, release
 from aluco.store import Store
 from aluco.web import views
@@ -221,6 +222,8 @@ def create_app(
         explain=views.explain,
         ai_enabled=assessor is not None,
         firewall_enabled=blocker is not None,
+        may_disconnect=lambda d: allows(d, Action.DISCONNECT),
+        has_dns_data=lambda d: allows(d, Action.DNS_CAPTURE),
     )
     templates.filters["local"] = lambda dt: dt.astimezone(tz).strftime(i18n._("%d.%m.%Y %H:%M"))
     templates.filters["localdate"] = lambda dt: dt.astimezone(tz).strftime(i18n._("%d.%m.%Y"))
@@ -452,7 +455,7 @@ def create_app(
                 try:
                     result = assess_incident(s, assessor, incident_id)  # schreibt nur am Ende
                     if result is None:
-                        error = i18n._("Firmengeräte werden nicht von der KI bewertet.")
+                        error = i18n._("Dieses Gerät ist nicht für die KI-Bewertung freigegeben.")
                 except KeyError:
                     return PlainTextResponse(i18n._("Vorfall nicht gefunden"), status_code=404)
                 except AssessmentError as e:
@@ -541,7 +544,7 @@ def create_app(
             spark={
                 d.mac: views.sparkline(hourly.get(d.mac, {}), now)
                 for d in shown
-                if not d.is_company
+                if allows(d, Action.DNS_CAPTURE)
             },
             worst=worst,
             open_count=open_count,
@@ -564,11 +567,13 @@ def create_app(
             device = s.device(mac)
             if device is None:
                 return PlainTextResponse(i18n._("Gerät nicht gefunden"), status_code=404)
-            rows = [] if device.is_company else s.dns_hourly(since=week_ago, mac=mac)
-            domains = [] if device.is_company else s.device_domain_stats(mac, since=week_ago)
+            dns = allows(device, Action.DNS_CAPTURE)
+            rows = s.dns_hourly(since=week_ago, mac=mac) if dns else []
+            domains = s.device_domain_stats(mac, since=week_ago) if dns else []
             items = [i for i in s.incidents() if i.device_mac == mac]
             history = views.collapse_events(s.events(limit=200, device_mac=mac), limit=10)
-            agent = s.agent(mac)
+            # Agentendaten zeigen Verhalten: nur für Geräte, die einen Agenten haben dürfen.
+            agent = s.agent(mac) if allows(device, Action.AGENT) else None
             host = s.host_items(mac) if agent else []
             traffic = s.top_traffic(mac, since=now - timedelta(hours=24)) if agent else []
             conns = s.connections(mac, since=now - timedelta(hours=24)) if agent else []

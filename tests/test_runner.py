@@ -6,7 +6,15 @@ from pathlib import Path
 import pytest
 
 from aluco.adapters.base import AdapterError
-from aluco.model import DeviceSighting, DnsQuery, Incident, IncidentStatus, Severity
+from aluco.devices import set_trust
+from aluco.model import (
+    DeviceSighting,
+    DnsQuery,
+    Incident,
+    IncidentStatus,
+    Severity,
+    TrustLevel,
+)
 from aluco.runner import Runner
 from aluco.store import Store
 from tests.conftest import IP_A, IP_B, MAC_A, MAC_B, T0
@@ -65,7 +73,10 @@ def test_first_run_learns_then_reports_new_devices(store: Store) -> None:
     devices.sightings.append(DeviceSighting(mac=MAC_B, at=T0, ip=IP_B))
     second = runner.run_once(now=T0 + timedelta(minutes=5))
     assert not second.learn_only
-    assert [i.device_mac for i in inbox.sent] == [MAC_B]
+    # Ein neues Gerät ist nie eingestuft: Meldung ohne Namen, Adresse oder MAC.
+    [sent] = inbox.sent
+    assert sent.rule == "new_device" and sent.device_mac is None and sent.details == {}
+    assert IP_B not in sent.title and MAC_B not in sent.title
 
     # Gleicher Befund im nächsten Lauf: keine zweite Meldung.
     runner.run_once(now=T0 + timedelta(minutes=10))
@@ -93,6 +104,7 @@ def test_dns_cursor_advances_only_on_success(store: Store) -> None:
 def test_failing_device_source_does_not_stop_dns(store: Store) -> None:
     runner, devices, dns, _ = make(store)
     runner.run_once(now=T0)  # Inventar lernen
+    set_trust(store, MAC_A, TrustLevel.KNOWN)
     devices.fail = True
     dns.queries = [DnsQuery(client_ip=IP_A, domain="example.net", at=T0)]
     summary = runner.run_once(now=T0)
@@ -169,6 +181,7 @@ def test_agent_incident_is_pushed_by_next_run(store: Store) -> None:
     inbox = FlakyInbox()
     runner = Runner(store, [devices], [], notifier=inbox)
     runner.run_once(now=T0)  # Inventar lernen
+    set_trust(store, MAC_A, TrustLevel.KNOWN)
     store.add_agent(MAC_A, hash_token("x" * 30), T0)
     process_report(store, MAC_A, REPORT, now=T0)  # erster Bericht lernt
     process_report(store, MAC_A, report(firewall=[{"global_state": "0"}]), now=T0)
@@ -188,9 +201,11 @@ class Phone(Inbox):
     def __init__(self) -> None:
         super().__init__()
         self.texts: list[str] = []
+        self.priorities: list[str] = []
 
     def send_text(self, title: str, body: str, priority: str = "2") -> None:
         self.texts.append(title)
+        self.priorities.append(priority)
 
 
 def test_rejected_login_is_pushed_and_shown(store: Store) -> None:
@@ -236,3 +251,17 @@ def test_block_drift_is_pushed_without_device_name(store: Store) -> None:
     runner.run_once(now=T0 + timedelta(minutes=5))
     assert phone.texts == ["Aluco: Abweichung bei einer Gerätesperre"]
     assert "Kinderzimmer" not in phone.texts[0]
+    assert phone.priorities == ["3"]
+
+
+def test_block_on_address_of_company_device_is_pushed_urgently(store: Store) -> None:
+    from aluco.quarantine import disconnect
+    from tests.test_opnsense import FakeBlocker, _incident_for
+
+    blocker = FakeBlocker()
+    disconnect(store, blocker, _incident_for(store))
+    store._db.execute("UPDATE blocks SET origin = 'legacy'")
+    _incident_for(store, mac=MAC_B, trust=TrustLevel.COMPANY)  # übernimmt IP_A
+    phone = Phone()
+    Runner(store, [], [], notifier=phone, blocker=blocker).run_once(now=T0)
+    assert phone.priorities == ["5"] and blocker.ips == {IP_A}

@@ -17,9 +17,11 @@ from aluco.model import (
     Finding,
     Incident,
     IncidentStatus,
+    address_confirmed,
     is_local_name,
     utcnow,
 )
+from aluco.policy import LIST_RULES, Action, allows
 from aluco.rules import (
     DeviceRule,
     DnsContext,
@@ -30,8 +32,6 @@ from aluco.rules import (
 )
 from aluco.store import Store
 
-# Wie lange nach der letzten Sichtung eine IP noch als die des Geräts gilt.
-STALE_AFTER = timedelta(hours=2)
 # Laptop-Agent berichtet alle 10 Min.: Wer in diesem Fenster berichtet hat, ist erreichbar –
 # auch wenn das Geräteinventar (NetAlertX) ihn gerade nicht sieht. Sonst kippt der Status
 # bei jedem Bericht hin und her ("ist offline" alle 10 Minuten).
@@ -69,8 +69,9 @@ class Engine:
     ) -> RunResult:
         """Geräte zuerst, damit DNS-Anfragen neuer Geräte schon zugeordnet werden können.
 
-        ``learn_only``: Inventar und Domains übernehmen, aber keine Regeln auswerten –
-        für den ersten Lauf, sonst wäre jedes vorhandene Gerät ein "neues Gerät".
+        ``learn_only``: Inventar übernehmen, aber keine Regeln auswerten – für den ersten
+        Lauf, sonst wäre jedes vorhandene Gerät ein "neues Gerät". Domains speichert auch
+        dieser Lauf nur für freigegebene Geräte (``policy.allows``).
         """
         now = now or utcnow()
         result = RunResult()
@@ -117,12 +118,14 @@ class Engine:
             )
         else:
             device = known.seen(s.at, ip=s.ip, hostname=s.hostname)
+            if known.ip and device.ip != known.ip:
+                self._store.note_former_ip(known.mac, known.ip, s.at)
             if s.vendor and not device.vendor:
                 device = replace(device, vendor=s.vendor)
             online = s.online
             if online is False and self._agent_reported_recently(s.mac, now):
                 # Der Agent meldet sich noch – keine Offline-Meldung. DNS-Anfragen schützt
-                # weiter STALE_AFTER: "zuletzt gesehen" kommt nur aus dem Netz, nie vom Agent.
+                # weiter model.STALE_AFTER: "zuletzt gesehen" kommt nur aus dem Netz, nie vom Agent.
                 online = True
             if online is not None:
                 device = replace(device, online=online)
@@ -139,7 +142,7 @@ class Engine:
                         )
                     )
         if device.ip:
-            self._store.release_ip(device.ip, device.mac)
+            self._store.release_ip(device.ip, device.mac, s.at)
         self._store.save_device(device)
 
     def _agent_reported_recently(self, mac: str, now: datetime) -> bool:
@@ -154,27 +157,40 @@ class Engine:
         device = self._store.device_by_ip(q.client_ip)
         # Nur sicher zuordnen: Ein Gerät, das offline ist oder lange nicht gesehen wurde,
         # hat die IP womöglich schon abgegeben (DHCP) – z. B. an ein Firmengerät.
-        if device is not None and (device.online is False or q.at - device.last_seen > STALE_AFTER):
+        if device is not None and not address_confirmed(device, q.at):
             device = None
         if device is None:
             result.queries_unmatched += 1
             self._store.count_query("", None, q.at, q.blocked)  # nur Gesamtzahl, ohne Domain
             return
-        if device.is_company:
-            return  # Firmengeräte: nur passiv – weder Auswertung noch Statistik
+        capture = allows(device, Action.DNS_CAPTURE)
+        if not capture and not allows(device, Action.LIST_CHECK):
+            # Nicht eingestuft oder Firmengerät: nur passiv – weder Auswertung noch Statistik.
+            return
         if is_local_name(q.domain):
             # Reverse-DNS/mDNS/Router-Namen: nur zählen, nie als Domain auswerten.
-            self._store.count_query(device.mac, None, q.at, q.blocked)
+            if capture:
+                self._store.count_query(device.mac, None, q.at, q.blocked)
             return
         domain = base_domain(q.domain)
-        first_time = self._store.record_domain(device.mac, domain, q.at)
-        self._store.count_query(device.mac, domain, q.at, q.blocked)
+        first_time = False
+        if capture:
+            first_time = self._store.record_domain(device.mac, domain, q.at)
+            self._store.count_query(device.mac, domain, q.at, q.blocked)
         if not evaluate:
             return
         ctx = DnsContext(
-            device=device, query=q, domain=domain, first_time_for_device=first_time, now=now
+            device=device,
+            query=q,
+            domain=domain,
+            first_time_for_device=first_time,
+            now=now,
+            # Nur für die seltene erste Anfrage einer Domain nachschlagen.
+            baseline_since=self._store.first_domain_at(device.mac) if first_time else None,
         )
         for rule in self._dns_rules:
+            if not capture and rule.name not in LIST_RULES:
+                continue  # Gast: nur Listentreffer, nichts wird gespeichert
             for finding in rule.check(ctx):
                 self._ingest(finding, now, result)
 

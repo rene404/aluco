@@ -44,11 +44,18 @@ def test_secrets_not_in_repr() -> None:
         (BASE | {"ALUCO_INTERVAL_SECONDS": "abc"}, "Zahl"),
         (BASE | {"ALUCO_INTERVAL_SECONDS": "5"}, "mindestens 30"),
         (BASE | {"ALUCO_NOTIFY_MIN_SEVERITY": "egal"}, "eines von"),
+        (BASE | {"ALUCO_EXCLUDE_NETS": "192.0.2.0/24, firma"}, "kein Netz"),
     ],
 )
 def test_invalid_config(env: dict[str, str], message: str) -> None:
     with pytest.raises(ConfigError, match=message):
         Config.from_env(env)
+
+
+def test_exclude_nets() -> None:
+    cfg = Config.from_env(BASE | {"ALUCO_EXCLUDE_NETS": " 198.51.100.0/24 ,2001:db8::/32,"})
+    assert [str(n) for n in cfg.exclude_nets] == ["198.51.100.0/24", "2001:db8::/32"]
+    assert Config.from_env(BASE).exclude_nets == ()
 
 
 def test_blank_values_count_as_unset() -> None:

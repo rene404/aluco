@@ -66,6 +66,8 @@ run_once() { dc run --rm -T aluco once 2>&1 || true; }
 out=$(run_once)
 [[ "$out" == *"Lernmodus"* ]] || fail "erster Lauf war kein Lernlauf: $out"
 ok "erster Lauf lernt"
+# DNS wertet Aluco nur für eingestufte Geräte aus – der Host fragt im Test an.
+dc run --rm -T aluco device set-trust 00:00:5e:00:53:04 known >/dev/null
 add_device 02:00:5e:00:53:99 "(unknown)" 192.0.2.99
 out=$(run_once)
 [[ "$out" == *"(1 neu)"* ]] || fail "neues Gerät nicht erkannt: $out"
@@ -98,6 +100,8 @@ code=$(curl -s -o /dev/null -w '%{http_code}' -H 'Host: evil.example' http://127
 ok "Login, Seiten, Vorfall sichtbar, CSP ohne Inline-Styles, Host-Prüfung"
 
 echo "4) Laptop-Agent-API"
+# Einen Agenten bekommt nur ein als "bekannt" eingestuftes Gerät.
+dc exec -T aluco python -m aluco device set-trust 00:00:5e:00:53:01 known >/dev/null
 AGENT_TOKEN=$(dc exec -T aluco python -m aluco agent add 00:00:5e:00:53:01 | tail -1)
 report='{"system":[{"hostname":"ci"}],"os":[{"name":"macOS","version":"26"}],"listening_ports":[],"autostart":[],"logged_in_users":[],"firewall":[{"global_state":"0"}],"filevault":[{"encrypted":"1"}],"gatekeeper":[{"assessments_enabled":"1"}],"sip":[{"enabled":"1"}]}'
 resp=$(curl -fsS -H "Authorization: Bearer $AGENT_TOKEN" -H 'Content-Type: application/json' \

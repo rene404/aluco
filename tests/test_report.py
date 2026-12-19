@@ -11,7 +11,15 @@ from starlette.testclient import TestClient
 
 from aluco.config import Config, ConfigError
 from aluco.incidents import IncidentService
-from aluco.model import Device, Event, EventKind, Finding, IncidentStatus, Severity
+from aluco.model import (
+    Device,
+    Event,
+    EventKind,
+    Finding,
+    IncidentStatus,
+    Severity,
+    TrustLevel,
+)
 from aluco.report import REPORT_CURSOR, Schedule, build_report, parse_weekday
 from aluco.runner import Runner, build_runner
 from aluco.store import Store
@@ -111,7 +119,15 @@ def test_short_outages_keep_the_week_quiet(store: Store) -> None:
 def _busy_store(store: Store) -> None:
     for mac, name in ((MAC_A, "Laptop von Alex"), (MAC_B, "Kamera")):
         store.save_device(
-            Device(mac=mac, first_seen=T0, last_seen=T0, ip=IP_A, hostname="alex-mbp", name=name)
+            Device(
+                mac=mac,
+                first_seen=T0,
+                last_seen=T0,
+                ip=IP_A,
+                hostname="alex-mbp",
+                name=name,
+                trust=TrustLevel.KNOWN,
+            )
         )
     service = IncidentService(store)
     day = timedelta(days=1)

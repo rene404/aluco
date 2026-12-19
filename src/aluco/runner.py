@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ipaddress
 import logging
 import shutil
 import urllib.error
@@ -11,8 +12,8 @@ from pathlib import Path
 from typing import Any
 
 from aluco.adapters.base import AdapterError, DeviceSource, DnsSource
-from aluco.ai import AssessmentError, Assessor, assess_incident
-from aluco.config import Config, FirewallSettings
+from aluco.ai import AssessmentError, Assessor, assess_incident, may_assess
+from aluco.config import Config, FirewallSettings, Network
 from aluco.engine import Engine, RunResult
 from aluco.health import Problem, check_sources
 from aluco.i18n import _
@@ -88,7 +89,9 @@ class Runner:
         disk_path: Path | None = None,
         blocker: Blocker | None = None,
         source_alert_after: timedelta = timedelta(minutes=30),
+        exclude_nets: tuple[Network, ...] = (),
     ) -> None:
+        self._exclude = exclude_nets
         self._source_alert_after = source_alert_after
         self._intel = threat_intel
         self._nrd = nrd
@@ -150,6 +153,11 @@ class Runner:
             if fetched:
                 new_cursors[dns_source.name] = max(q.at for q in fetched).isoformat()
 
+        # Ausgeschlossene Netze vor der Engine verwerfen: kein Inventar, keine DNS-Daten.
+        if self._exclude:
+            sightings = [s for s in sightings if not self._excluded(s.ip)]
+            queries = [q for q in queries if not self._excluded(q.client_ip)]
+
         # Erster Lauf (leeres Inventar): nur lernen, sonst ist jedes Gerät "neu".
         learn_only = not self._store.devices()
         result = self._engine.process(sightings, queries, now=now, learn_only=learn_only)
@@ -163,16 +171,18 @@ class Runner:
                 sync = resync(self._store, self._blocker)
                 for change in sync.moved:
                     log.info("Getrenntes Gerät mit neuer IP nachgeführt: %s", change)
+                for change in sync.released:
+                    log.info("Sperre aufgehoben, Adresse neu vergeben: %s", change)
                 for title in sync.warnings:
                     log.warning("Quarantäne: %s", title)
                 sender = self._source_sender()
-                if sync.warnings and sender is not None:
+                if (sync.warnings or sync.released) and sender is not None:
                     # Ohne Gerätenamen – Details stehen in der Chronik (auch bei MINIMAL).
                     try:
                         sender.send_text(
                             _("Aluco: Abweichung bei einer Gerätesperre"),
                             _("Details in der Chronik."),
-                            "3",
+                            "5" if sync.urgent else "3",
                         )
                     except (urllib.error.URLError, TimeoutError, OSError, ValueError) as e:
                         log.warning("Meldung zur Quarantäne nicht gesendet: %s", e)
@@ -245,6 +255,15 @@ class Runner:
         log.info("Wochenbericht gesendet: %s", report.headline)
         return True
 
+    def _excluded(self, ip: str | None) -> bool:
+        if not ip:
+            return False
+        try:
+            address = ipaddress.ip_address(ip)
+        except ValueError:
+            return False
+        return any(address in net for net in self._exclude)
+
     def _pending_assessments(
         self,
     ) -> tuple[list[tuple[Incident, int]], list[tuple[Incident, int]]]:
@@ -259,6 +278,12 @@ class Runner:
             if incident.id is None:
                 continue
             if self._assessor is None or incident.status not in OPEN_STATUSES:
+                self._store.set_ai(incident.id, AiState.SKIPPED)
+                continue
+            device = self._store.device(incident.device_mac) if incident.device_mac else None
+            if not may_assess(device):
+                # Seit dem Vormerken herabgestuft oder nie freigegeben: endgültig abhaken,
+                # sonst verbraucht der Eintrag in jedem Lauf das Kontingent.
                 self._store.set_ai(incident.id, AiState.SKIPPED)
                 continue
             (retries if attempts else first).append((incident, attempts))
@@ -299,7 +324,7 @@ class Runner:
                 )  # fmt: skip
                 continue
             if a is None:
-                self._store.set_ai(incident.id, AiState.SKIPPED)  # Firmengerät
+                self._store.set_ai(incident.id, AiState.SKIPPED)  # Gerät nicht freigegeben
             else:
                 summary.assessed += 1  # save_assessment hat sie schon abgehakt
         return budget
@@ -428,6 +453,7 @@ def build_runner(cfg: Config, store: Store) -> Runner:
         disk_path=cfg.db_path.parent,
         blocker=firewall,
         source_alert_after=timedelta(minutes=cfg.source_alert_minutes),
+        exclude_nets=cfg.exclude_nets,
     )
 
 

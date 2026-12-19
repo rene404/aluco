@@ -65,9 +65,15 @@ dig +short @127.0.0.1 example.com                  # returns an IP
 
 The **first run only learns** (takes over all existing devices without alarm). From the second run on, Aluco reports unknown devices; queries to new domains are only reported for IoT devices and only after a 7-day learning phase.
 
+A device that has not been classified yet (`unknown`) is listed in the inventory and nothing more: Aluco stores no domains and no DNS statistics for it and checks none of its queries, in the first run as well. It could be a company device, for example a work laptop on a second network adapter. Nothing about it goes to the AI, the push alert for it carries no hostname or address, and it cannot run a laptop agent or be disconnected. DNS evaluation starts when you set the device to `known` or `iot`. A `guest` is only checked against the threat lists: Aluco stores no domains for it, and a guest can be disconnected.
+
 ### Classifying devices
 
-**Right after the first run**, mark company devices – Aluco then deletes everything it has already stored about their DNS behavior. Easiest in the dashboard under **Devices**; alternatively on the command line:
+As long as devices are not classified, the overview shows a hint with a link to the device list filtered to `unknown`.
+
+**Exclude whole networks** (e.g. a company VLAN) with `ALUCO_EXCLUDE_NETS` (CIDR, comma-separated, e.g. `198.51.100.0/24`). Aluco drops device sightings and DNS queries from these networks before evaluating anything, from the first run on – they never appear in the inventory. Devices that are already in the inventory stay there with their trust level; mark them as `company` or delete their data in the dashboard.
+
+**Right after the first run**, classify your devices and mark company devices – for a company device Aluco deletes everything it has already stored about its DNS behavior. Easiest in the dashboard under **Devices**; alternatively on the command line:
 
 ```sh
 docker compose run --rm aluco device list                         # inventory with MAC addresses
@@ -77,7 +83,7 @@ docker compose run --rm aluco device protect <MAC>                # protected li
 docker compose run --rm aluco device name <MAC> "TV"              # assign names
 ```
 
-Trust levels: `known`, `iot`, `guest`, `unknown`, `company`. Put the Aluco server itself and the firewall on the protected list.
+Trust levels: `known` (your own device: full evaluation, laptop agent possible), `iot` (as `known`, plus alerts on new domains), `guest` (threat lists only), `unknown` (inventory only), `company` (inventory only, never disconnected). Put the Aluco server itself and the firewall on the protected list.
 
 ### Known malicious domains
 
