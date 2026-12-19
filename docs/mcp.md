@@ -8,7 +8,7 @@ With the MCP server you can ask Claude (Desktop, Code) or another MCP host direc
 
 - **Read-only:** The database is opened read-only; incidents can still only be handled in the dashboard.
 - **No open port:** The transport is stdio. The host starts the server via SSH on the Pi – so access requires your SSH key.
-- **Company devices:** master data and online status only; Aluco stores no domains or DNS statistics for them.
+- **Company devices, unclassified devices and guests:** master data and online status only; Aluco stores no domains or DNS statistics for them. Incidents about the behaviour of a company or unclassified device are not returned.
 - **Language:** `ALUCO_LANGUAGE=en` switches the response language and values (severity, status, trust level, explanations) to English. The tools' field names stay German – they are the interface.
 - **Privacy:** Whatever a tool returns is seen by the model. With a cloud model (Claude), these responses go to its provider. Unlike the AI pre-assessment, they contain device names, IPs and domains – after all, that is what you are asking about.
 

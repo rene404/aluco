@@ -5,9 +5,15 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versio
 ## [Unreleased]
 
 ### Fixed
-- **DNS data of unclassified devices was stored and evaluated**, from the first run on. A device with trust level `unknown` can be a company device (second network adapter, new MAC address). Aluco now stores no domains and no DNS statistics for such a device and checks none of its queries against the DNS rules, in the learning run as well. The device stays in the inventory and is still reported as a new device. **Classify your devices** (`known`, `iot`, `guest`) to have their DNS queries evaluated; data stored before the update is not touched by this change. The decision is made in one place, `aluco/policy.py`.
+- **DNS data of unclassified devices was stored and evaluated**, from the first run on. A device with trust level `unknown` can be a company device (second network adapter, new MAC address). Aluco now stores no domains and no DNS statistics for such a device and checks none of its queries against the DNS rules, in the learning run as well. The device stays in the inventory and is still reported as a new device. **Classify your devices** (`known` or `iot`) to have their DNS queries evaluated. The decision is made in one place, `aluco/policy.py`.
 - **An unclassified device could be disconnected**, and with a shared IP address the block hit the address of a protected device. Disconnecting now needs a classified device (`known`, `iot`, `guest`) whose address is confirmed: online, seen within the last 2 hours, and no other device holds the address. A device with the same hostname as a protected or company device is not disconnected either. To disconnect a foreign device, classify it as `guest` first. `docs/architecture.md` no longer mentions an automatic quarantine; Aluco never had one.
+- **Data of unclassified devices could still be used after it was stored**: by the AI assessment, in push alerts, through the MCP server and on the device page. Each of these now asks `aluco/policy.py` right before it uses the data, so a device that is downgraded after an incident was queued is covered as well. For an unclassified device there is no AI assessment (also not for "new device"), the push alert for a new device carries no hostname, IP or MAC address, and the MCP server and the dashboard show inventory data only. Data that is already stored is hidden, not deleted: incidents about behaviour, timeline entries, domains, statistics and laptop agent data come back when the device is classified as `known` or `iot`.
+- **Laptop agents are accepted on `known` devices only.** An existing agent on a device with another trust level is rejected until the device is classified as `known`.
+
 - **"New domain" learning phase starts with the first stored domain** instead of the first sighting. An IoT device that is classified more than 7 days after it first appeared would otherwise report every domain as new, because nothing was stored before.
+
+### Changed
+- **Guests (`guest`) are checked against threat lists only.** Aluco no longer stores domains or DNS statistics for a guest, does not evaluate "newly registered domain" for it and sends none of its incidents to the AI. A guest can still be disconnected.
 
 ## [0.8.1] – 2026-12-13
 

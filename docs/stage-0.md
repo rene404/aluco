@@ -65,7 +65,7 @@ dig +short @127.0.0.1 example.com                  # returns an IP
 
 The **first run only learns** (takes over all existing devices without alarm). From the second run on, Aluco reports unknown devices; queries to new domains are only reported for IoT devices and only after a 7-day learning phase.
 
-A device that has not been classified yet (`unknown`) is listed in the inventory and nothing more: Aluco stores no domains and no DNS statistics for it and checks none of its queries, in the first run as well. It could be a company device, for example a work laptop on a second network adapter. DNS evaluation starts when you set the device to `known`, `iot` or `guest`.
+A device that has not been classified yet (`unknown`) is listed in the inventory and nothing more: Aluco stores no domains and no DNS statistics for it and checks none of its queries, in the first run as well. It could be a company device, for example a work laptop on a second network adapter. Nothing about it goes to the AI, the push alert for it carries no hostname or address, and it cannot run a laptop agent or be disconnected. DNS evaluation starts when you set the device to `known` or `iot`. A `guest` is only checked against the threat lists: Aluco stores no domains for it, and a guest can be disconnected.
 
 ### Classifying devices
 
@@ -79,7 +79,7 @@ docker compose run --rm aluco device protect <MAC>                # protected li
 docker compose run --rm aluco device name <MAC> "TV"              # assign names
 ```
 
-Trust levels: `known`, `iot`, `guest`, `unknown`, `company`. Put the Aluco server itself and the firewall on the protected list.
+Trust levels: `known` (your own device: full evaluation, laptop agent possible), `iot` (as `known`, plus alerts on new domains), `guest` (threat lists only), `unknown` (inventory only), `company` (inventory only, never disconnected). Put the Aluco server itself and the firewall on the protected list.
 
 ### Known malicious domains
 
