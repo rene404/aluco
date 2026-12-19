@@ -69,6 +69,10 @@ A device that has not been classified yet (`unknown`) is listed in the inventory
 
 ### Classifying devices
 
+As long as devices are not classified, the overview shows a hint with a link to the device list filtered to `unknown`.
+
+**Exclude whole networks** (e.g. a company VLAN) with `ALUCO_EXCLUDE_NETS` (CIDR, comma-separated, e.g. `198.51.100.0/24`). Aluco drops device sightings and DNS queries from these networks before evaluating anything, from the first run on – they never appear in the inventory. Devices that are already in the inventory stay there with their trust level; mark them as `company` or delete their data in the dashboard.
+
 **Right after the first run**, classify your devices and mark company devices – for a company device Aluco deletes everything it has already stored about its DNS behavior. Easiest in the dashboard under **Devices**; alternatively on the command line:
 
 ```sh
