@@ -58,6 +58,9 @@ class DnsContext:
     domain: str  # base_domain(query.domain)
     first_time_for_device: bool
     now: datetime
+    # Seit wann Domains dieses Geräts gespeichert werden. Erst ab der Einstufung, also
+    # womöglich lange nach der ersten Sichtung. None: unbekannt, dann zählt die Sichtung.
+    baseline_since: datetime | None = None
 
 
 class DnsRule(Protocol):
@@ -97,7 +100,8 @@ class NewDomainRule:
     """Gerät fragt eine Domain an, die es noch nie angefragt hat.
 
     Nur für IoT-Geräte (verhalten sich vorhersehbar) und erst nach einer Lernphase,
-    sonst wäre jede Anfrage in der ersten Woche ein Alarm.
+    sonst wäre jede Anfrage in der ersten Woche ein Alarm. Die Lernphase beginnt mit der
+    ersten gespeicherten Domain: Vor der Einstufung eines Geräts speichert Aluco keine.
     """
 
     learning_period: timedelta = timedelta(days=7)
@@ -109,7 +113,7 @@ class NewDomainRule:
             return
         if ctx.device.trust not in self.trust_levels:
             return
-        if ctx.now - ctx.device.first_seen < self.learning_period:
+        if ctx.now - (ctx.baseline_since or ctx.device.first_seen) < self.learning_period:
             return
         yield Finding(
             rule=self.name,

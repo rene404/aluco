@@ -175,7 +175,13 @@ class Engine:
         if not evaluate:
             return
         ctx = DnsContext(
-            device=device, query=q, domain=domain, first_time_for_device=first_time, now=now
+            device=device,
+            query=q,
+            domain=domain,
+            first_time_for_device=first_time,
+            now=now,
+            # Nur für die seltene erste Anfrage einer Domain nachschlagen.
+            baseline_since=self._store.first_domain_at(device.mac) if first_time else None,
         )
         for rule in self._dns_rules:
             for finding in rule.check(ctx):

@@ -69,6 +69,35 @@ def test_dns_baseline_then_new_domain_alert(store: Store) -> None:
     assert incident.status is IncidentStatus.NEW
 
 
+def test_new_domain_learning_starts_when_the_device_is_classified(store: Store) -> None:
+    """Spät eingestuft: Die Lernphase zählt ab der ersten gespeicherten Domain."""
+    engine = Engine(store)
+    engine.process(sightings=[DeviceSighting(mac=MAC_A, at=T0, ip=IP_A)], now=T0)
+    day10 = T0 + timedelta(days=10)
+    engine.process(
+        sightings=[DeviceSighting(mac=MAC_A, at=day10, ip=IP_A)],
+        queries=[DnsQuery(client_ip=IP_A, domain="early.example", at=day10)],
+        now=day10,
+    )
+    assert store.device_domains(MAC_A) == []  # noch nicht eingestuft
+    device = store.device(MAC_A)
+    assert device is not None
+    store.save_device(replace(device, trust=TrustLevel.IOT))
+
+    def ask(domain: str, day: int) -> list[str]:
+        at = T0 + timedelta(days=day)
+        result = engine.process(
+            sightings=[DeviceSighting(mac=MAC_A, at=at, ip=IP_A)],
+            queries=[DnsQuery(client_ip=IP_A, domain=domain, at=at)],
+            now=at,
+        )
+        return [i.rule for i in result.incidents]
+
+    assert ask("api.vendor.example", 11) == []  # erste Domain: Lernphase beginnt
+    assert ask("cdn.other.example", 12) == []
+    assert ask("late.example", 19) == ["new_domain"]
+
+
 def test_company_device_queries_are_not_evaluated_or_stored(store: Store) -> None:
     engine = Engine(store)
     _setup_iot_device(store, engine, trust=TrustLevel.COMPANY)

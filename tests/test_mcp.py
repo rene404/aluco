@@ -44,6 +44,10 @@ def db(tmp_path: Path) -> Path:
     )
     set_name(s, MAC_A, "Fernseher")
     set_trust(s, MAC_A, TrustLevel.IOT)
+    # Lernphase für "neue Domain" beginnt mit der ersten gespeicherten Domain.
+    engine.process(
+        queries=[DnsQuery(client_ip=IP_A, domain="baseline.example", at=start)], now=start
+    )
     set_name(s, MAC_B, "Arbeitsrechner")
     set_trust(s, MAC_B, TrustLevel.COMPANY)
     two_h = now - timedelta(hours=2)
@@ -102,6 +106,7 @@ async def test_device_and_activity(client: Client) -> None:
     tv = await call(client, "get_device", name_or_mac="fernseher")
     assert tv["stufe"] == "IoT" and tv["hersteller"] == "Beispiel TV"
     assert {d["domain"] for d in tv["top_domains_7_tage"]} == {
+        "baseline.example",  # bekannt, in den 7 Tagen ohne Anfrage
         "streaming.example",
         "tv-vendor.example",
     }
