@@ -17,6 +17,7 @@ from aluco.model import (
     Finding,
     Incident,
     IncidentStatus,
+    address_confirmed,
     is_local_name,
     utcnow,
 )
@@ -31,8 +32,6 @@ from aluco.rules import (
 )
 from aluco.store import Store
 
-# Wie lange nach der letzten Sichtung eine IP noch als die des Geräts gilt.
-STALE_AFTER = timedelta(hours=2)
 # Laptop-Agent berichtet alle 10 Min.: Wer in diesem Fenster berichtet hat, ist erreichbar –
 # auch wenn das Geräteinventar (NetAlertX) ihn gerade nicht sieht. Sonst kippt der Status
 # bei jedem Bericht hin und her ("ist offline" alle 10 Minuten).
@@ -124,7 +123,7 @@ class Engine:
             online = s.online
             if online is False and self._agent_reported_recently(s.mac, now):
                 # Der Agent meldet sich noch – keine Offline-Meldung. DNS-Anfragen schützt
-                # weiter STALE_AFTER: "zuletzt gesehen" kommt nur aus dem Netz, nie vom Agent.
+                # weiter model.STALE_AFTER: "zuletzt gesehen" kommt nur aus dem Netz, nie vom Agent.
                 online = True
             if online is not None:
                 device = replace(device, online=online)
@@ -156,7 +155,7 @@ class Engine:
         device = self._store.device_by_ip(q.client_ip)
         # Nur sicher zuordnen: Ein Gerät, das offline ist oder lange nicht gesehen wurde,
         # hat die IP womöglich schon abgegeben (DHCP) – z. B. an ein Firmengerät.
-        if device is not None and (device.online is False or q.at - device.last_seen > STALE_AFTER):
+        if device is not None and not address_confirmed(device, q.at):
             device = None
         if device is None:
             result.queries_unmatched += 1
