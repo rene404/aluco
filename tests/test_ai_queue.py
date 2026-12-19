@@ -105,8 +105,9 @@ def test_limit_applies_across_all_sources(store: Store) -> None:
     log = Log()
     runner, inbox = _runner(store, log, limit=1)
     runner.run_once(now=T0)  # Lernlauf: MAC_A ist bekannt
-    runner._device_sources = [Devices(MAC_A, MAC_B)]  # neues Gerät → Vorfall aus dem Runner
-    _agent_incident(store)  # dazu ein Vorfall aus einem Agent-Bericht
+    set_trust(store, MAC_A, TrustLevel.KNOWN)
+    _agent_incident(store)  # zwei Vorfälle aus Agent-Berichten, ein Kontingent
+    _agent_incident(store, key="python")
     summary = runner.run_once(now=T0)
     assert summary.assessed == 1 and len(inbox.sent) == 2
     # Der Rest bleibt vorgemerkt und kommt im nächsten Lauf dran.

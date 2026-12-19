@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from aluco.adapters.base import AdapterError, DeviceSource, DnsSource
-from aluco.ai import AssessmentError, Assessor, assess_incident
+from aluco.ai import AssessmentError, Assessor, assess_incident, may_assess
 from aluco.config import Config, FirewallSettings
 from aluco.engine import Engine, RunResult
 from aluco.health import Problem, check_sources
@@ -261,6 +261,12 @@ class Runner:
             if self._assessor is None or incident.status not in OPEN_STATUSES:
                 self._store.set_ai(incident.id, AiState.SKIPPED)
                 continue
+            device = self._store.device(incident.device_mac) if incident.device_mac else None
+            if not may_assess(device):
+                # Seit dem Vormerken herabgestuft oder nie freigegeben: endgültig abhaken,
+                # sonst verbraucht der Eintrag in jedem Lauf das Kontingent.
+                self._store.set_ai(incident.id, AiState.SKIPPED)
+                continue
             (retries if attempts else first).append((incident, attempts))
         return first, retries
 
@@ -299,7 +305,7 @@ class Runner:
                 )  # fmt: skip
                 continue
             if a is None:
-                self._store.set_ai(incident.id, AiState.SKIPPED)  # Firmengerät
+                self._store.set_ai(incident.id, AiState.SKIPPED)  # Gerät nicht freigegeben
             else:
                 summary.assessed += 1  # save_assessment hat sie schon abgehakt
         return budget

@@ -16,16 +16,43 @@ from aluco.model import Device, TrustLevel, address_confirmed
 
 
 class Action(StrEnum):
-    # Domains je Gerät speichern, je Gerät zählen und DNS-Regeln auswerten.
+    # Domains je Gerät speichern, je Gerät zählen, alle DNS-Regeln auswerten – und diese
+    # Daten anzeigen oder über MCP ausgeben.
     DNS_CAPTURE = "dns_capture"
+    # Anfragen nur gegen Bedrohungslisten prüfen (``LIST_RULES``), ohne etwas zu speichern.
+    LIST_CHECK = "list_check"
+    # Vorfälle des Geräts an die KI geben.
+    AI = "ai"
+    # Push-Meldung mit Inhalt (Gerätename, Domain).
+    PUSH_DETAIL = "push_detail"
+    # Laptop-Agent anlegen und Berichte annehmen.
+    AGENT = "agent"
     # Von Hand über die Firewall trennen. Schutzliste und Adresse prüft ``disconnect_refusal``.
     DISCONNECT = "disconnect"
 
 
+_OWN = frozenset({TrustLevel.KNOWN, TrustLevel.IOT})
+# Gäste sind fremde Privatgeräte: Listentreffer ja, Surfverhalten nein.
+_OWN_AND_GUEST = _OWN | {TrustLevel.GUEST}
+
 _ALLOWED: dict[Action, frozenset[TrustLevel]] = {
-    Action.DNS_CAPTURE: frozenset({TrustLevel.KNOWN, TrustLevel.IOT, TrustLevel.GUEST}),
-    Action.DISCONNECT: frozenset({TrustLevel.KNOWN, TrustLevel.IOT, TrustLevel.GUEST}),
+    Action.DNS_CAPTURE: _OWN,
+    Action.LIST_CHECK: _OWN_AND_GUEST,
+    Action.AI: _OWN,
+    Action.PUSH_DETAIL: _OWN_AND_GUEST,
+    Action.AGENT: frozenset({TrustLevel.KNOWN}),
+    Action.DISCONNECT: _OWN_AND_GUEST,
 }
+
+# Einstufungen, deren DNS-Daten gespeichert und gezeigt werden (für Abfragen im Store).
+DNS_TRUST = _ALLOWED[Action.DNS_CAPTURE]
+
+# DNS-Regeln, die auch ohne gespeicherte Domains auskommen: reine Listentreffer.
+LIST_RULES = frozenset({"bad_domain"})
+
+# Für diese Einstufungen wertet Aluco gar kein Verhalten aus. Verhaltens-Vorfälle solcher
+# Geräte (aus der Zeit vor der Einstufung oder vor einem Update) bleiben ausgeblendet.
+NO_BEHAVIOUR = frozenset(TrustLevel) - _ALLOWED[Action.LIST_CHECK]
 
 
 def allows(device: Device, action: Action) -> bool:

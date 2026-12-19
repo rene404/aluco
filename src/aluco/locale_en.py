@@ -111,7 +111,9 @@ EN: dict[str, str] = {
         "no name, no IP/MAC."
     ),
     "KI-Vorbewertung ist nicht aktiviert": "AI pre-assessment is not enabled",
-    "Firmengeräte werden nicht von der KI bewertet.": "Company devices are never assessed by the AI.",
+    "Dieses Gerät ist nicht für die KI-Bewertung freigegeben.": (
+        "This device is not released for AI assessment."
+    ),
     # --- Regeln -----------------------------------------------------------------------
     "Neues Gerät": "New device",
     "Neue Domain (IoT)": "New domain (IoT)",
@@ -287,6 +289,17 @@ EN: dict[str, str] = {
     "Agent": "Agent",
     "Getrennt – kein Internet": "Disconnected – no internet",
     "Nur passiv beobachtet – keine Aktivitätsdaten": "Observed passively only – no activity data",
+    "Gast – Aluco prüft Anfragen nur gegen Bedrohungslisten und speichert keine Domains und keine DNS-Statistik.": (
+        "Guest – Aluco only checks queries against threat lists and stores no domains "
+        "and no DNS statistics."
+    ),
+    "Noch nicht eingestuft – Aluco speichert keine Domains und keine DNS-Statistik und wertet nichts aus. Stufe das Gerät unten ein.": (
+        "Not classified yet – Aluco stores no domains and no DNS statistics and evaluates "
+        "nothing. Classify the device below."
+    ),
+    "Neues Gerät im Netzwerk – im Dashboard einstufen": (
+        "New device on the network – classify it in the dashboard"
+    ),
     "DNS-Aktivität der letzten 24 Stunden": "DNS activity over the last 24 hours",
     "{n} offener Vorfall": "{n} open incident",
     "{n} offene Vorfälle": "{n} open incidents",

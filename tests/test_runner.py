@@ -73,7 +73,10 @@ def test_first_run_learns_then_reports_new_devices(store: Store) -> None:
     devices.sightings.append(DeviceSighting(mac=MAC_B, at=T0, ip=IP_B))
     second = runner.run_once(now=T0 + timedelta(minutes=5))
     assert not second.learn_only
-    assert [i.device_mac for i in inbox.sent] == [MAC_B]
+    # Ein neues Gerät ist nie eingestuft: Meldung ohne Namen, Adresse oder MAC.
+    [sent] = inbox.sent
+    assert sent.rule == "new_device" and sent.device_mac is None and sent.details == {}
+    assert IP_B not in sent.title and MAC_B not in sent.title
 
     # Gleicher Befund im nächsten Lauf: keine zweite Meldung.
     runner.run_once(now=T0 + timedelta(minutes=10))
@@ -178,6 +181,7 @@ def test_agent_incident_is_pushed_by_next_run(store: Store) -> None:
     inbox = FlakyInbox()
     runner = Runner(store, [devices], [], notifier=inbox)
     runner.run_once(now=T0)  # Inventar lernen
+    set_trust(store, MAC_A, TrustLevel.KNOWN)
     store.add_agent(MAC_A, hash_token("x" * 30), T0)
     process_report(store, MAC_A, REPORT, now=T0)  # erster Bericht lernt
     process_report(store, MAC_A, report(firewall=[{"global_state": "0"}]), now=T0)

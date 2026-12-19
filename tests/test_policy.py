@@ -6,17 +6,34 @@ from typing import Any
 import pytest
 
 from aluco.model import STALE_AFTER, Device, TrustLevel
-from aluco.policy import Action, allows, disconnect_refusal
+from aluco.policy import NO_BEHAVIOUR, Action, allows, disconnect_refusal
 from aluco.store import Store
 from tests.conftest import IP_A, IP_B, MAC_A, MAC_B, T0
 
-RELEASED = {TrustLevel.KNOWN, TrustLevel.IOT, TrustLevel.GUEST}
+KNOWN, IOT, GUEST = TrustLevel.KNOWN, TrustLevel.IOT, TrustLevel.GUEST
+# Die ganze Tabelle an einer Stelle: Wer hier nicht steht, ist nicht freigegeben.
+MATRIX: dict[Action, set[TrustLevel]] = {
+    Action.DNS_CAPTURE: {KNOWN, IOT},
+    Action.LIST_CHECK: {KNOWN, IOT, GUEST},
+    Action.AI: {KNOWN, IOT},
+    Action.PUSH_DETAIL: {KNOWN, IOT, GUEST},
+    Action.AGENT: {KNOWN},
+    Action.DISCONNECT: {KNOWN, IOT, GUEST},
+}
 
 
+@pytest.mark.parametrize("action", list(Action), ids=str)
 @pytest.mark.parametrize("trust", list(TrustLevel), ids=str)
-def test_dns_capture_needs_a_released_trust_level(trust: TrustLevel) -> None:
+def test_release_matrix(action: Action, trust: TrustLevel) -> None:
     device = Device(mac=MAC_A, first_seen=T0, last_seen=T0, trust=trust)
-    assert allows(device, Action.DNS_CAPTURE) is (trust in RELEASED)
+    assert allows(device, action) is (trust in MATRIX[action])
+
+
+def test_unclassified_and_company_devices_are_released_for_nothing() -> None:
+    for trust in (TrustLevel.UNKNOWN, TrustLevel.COMPANY):
+        device = Device(mac=MAC_A, first_seen=T0, last_seen=T0, trust=trust)
+        assert not any(allows(device, action) for action in Action)
+    assert {TrustLevel.UNKNOWN, TrustLevel.COMPANY} == NO_BEHAVIOUR
 
 
 def test_a_new_device_is_not_released() -> None:

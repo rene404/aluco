@@ -21,7 +21,7 @@ from aluco.model import (
     is_local_name,
     utcnow,
 )
-from aluco.policy import Action, allows
+from aluco.policy import LIST_RULES, Action, allows
 from aluco.rules import (
     DeviceRule,
     DnsContext,
@@ -161,16 +161,20 @@ class Engine:
             result.queries_unmatched += 1
             self._store.count_query("", None, q.at, q.blocked)  # nur Gesamtzahl, ohne Domain
             return
-        if not allows(device, Action.DNS_CAPTURE):
+        capture = allows(device, Action.DNS_CAPTURE)
+        if not capture and not allows(device, Action.LIST_CHECK):
             # Nicht eingestuft oder Firmengerät: nur passiv – weder Auswertung noch Statistik.
             return
         if is_local_name(q.domain):
             # Reverse-DNS/mDNS/Router-Namen: nur zählen, nie als Domain auswerten.
-            self._store.count_query(device.mac, None, q.at, q.blocked)
+            if capture:
+                self._store.count_query(device.mac, None, q.at, q.blocked)
             return
         domain = base_domain(q.domain)
-        first_time = self._store.record_domain(device.mac, domain, q.at)
-        self._store.count_query(device.mac, domain, q.at, q.blocked)
+        first_time = False
+        if capture:
+            first_time = self._store.record_domain(device.mac, domain, q.at)
+            self._store.count_query(device.mac, domain, q.at, q.blocked)
         if not evaluate:
             return
         ctx = DnsContext(
@@ -183,6 +187,8 @@ class Engine:
             baseline_since=self._store.first_domain_at(device.mac) if first_time else None,
         )
         for rule in self._dns_rules:
+            if not capture and rule.name not in LIST_RULES:
+                continue  # Gast: nur Listentreffer, nichts wird gespeichert
             for finding in rule.check(ctx):
                 self._ingest(finding, now, result)
 
