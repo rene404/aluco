@@ -118,6 +118,7 @@ def test_dns_statistics(store: Store) -> None:
         now=T0,
         learn_only=True,
     )
+    set_trust(store, MAC_A, TrustLevel.KNOWN)
     set_trust(store, MAC_B, TrustLevel.COMPANY)
     q = [
         DnsQuery(client_ip=IP_A, domain="a.example.com", at=T0),
@@ -154,6 +155,7 @@ def test_company_marking_deletes_behaviour_events(store: Store) -> None:
 def test_company_marking_deletes_statistics(store: Store) -> None:
     engine = Engine(store)
     engine.process(sightings=[DeviceSighting(mac=MAC_A, at=T0, ip=IP_A)], now=T0, learn_only=True)
+    set_trust(store, MAC_A, TrustLevel.KNOWN)
     engine.process(queries=[DnsQuery(client_ip=IP_A, domain="example.com", at=T0)], now=T0)
     assert store.dns_hourly(since=T0, mac=MAC_A)
     set_trust(store, MAC_A, TrustLevel.COMPANY)
@@ -170,6 +172,7 @@ def test_notes(store: Store) -> None:
 def test_purge_events_and_stats(store: Store) -> None:
     engine = Engine(store)
     engine.process(sightings=[DeviceSighting(mac=MAC_A, at=T0, ip=IP_A)], now=T0, learn_only=True)
+    set_trust(store, MAC_A, TrustLevel.KNOWN)
     engine.process(queries=[DnsQuery(client_ip=IP_A, domain="example.com", at=T0)], now=T0)
     later = T0 + timedelta(days=40)
     assert store.purge_events(older_than=later) == 1

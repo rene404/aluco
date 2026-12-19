@@ -11,8 +11,9 @@ import pytest
 
 from aluco.ai import RULE_TEXT, build_context
 from aluco.config import Config, ConfigError
+from aluco.devices import set_trust
 from aluco.engine import Engine
-from aluco.model import DeviceSighting, DnsQuery
+from aluco.model import DeviceSighting, DnsQuery, TrustLevel
 from aluco.nrd import (
     DEFAULT_FEEDS,
     NewlyRegistered,
@@ -173,6 +174,7 @@ def _engine(store: Store, tmp_path: Path, threats: bytes | None = None) -> Engin
     rules.append(NewlyRegisteredDomainRule(nrd, threats=intel))
     engine = Engine(store, dns_rules=rules)
     engine.process(sightings=[DeviceSighting(mac=MAC_A, at=T0, ip=IP_A)], now=T0, learn_only=True)
+    set_trust(store, MAC_A, TrustLevel.KNOWN)
     return engine
 
 

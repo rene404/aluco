@@ -69,6 +69,35 @@ def test_dns_baseline_then_new_domain_alert(store: Store) -> None:
     assert incident.status is IncidentStatus.NEW
 
 
+def test_new_domain_learning_starts_when_the_device_is_classified(store: Store) -> None:
+    """Spät eingestuft: Die Lernphase zählt ab der ersten gespeicherten Domain."""
+    engine = Engine(store)
+    engine.process(sightings=[DeviceSighting(mac=MAC_A, at=T0, ip=IP_A)], now=T0)
+    day10 = T0 + timedelta(days=10)
+    engine.process(
+        sightings=[DeviceSighting(mac=MAC_A, at=day10, ip=IP_A)],
+        queries=[DnsQuery(client_ip=IP_A, domain="early.example", at=day10)],
+        now=day10,
+    )
+    assert store.device_domains(MAC_A) == []  # noch nicht eingestuft
+    device = store.device(MAC_A)
+    assert device is not None
+    store.save_device(replace(device, trust=TrustLevel.IOT))
+
+    def ask(domain: str, day: int) -> list[str]:
+        at = T0 + timedelta(days=day)
+        result = engine.process(
+            sightings=[DeviceSighting(mac=MAC_A, at=at, ip=IP_A)],
+            queries=[DnsQuery(client_ip=IP_A, domain=domain, at=at)],
+            now=at,
+        )
+        return [i.rule for i in result.incidents]
+
+    assert ask("api.vendor.example", 11) == []  # erste Domain: Lernphase beginnt
+    assert ask("cdn.other.example", 12) == []
+    assert ask("late.example", 19) == ["new_domain"]
+
+
 def test_company_device_queries_are_not_evaluated_or_stored(store: Store) -> None:
     engine = Engine(store)
     _setup_iot_device(store, engine, trust=TrustLevel.COMPANY)
@@ -81,13 +110,28 @@ def test_company_device_queries_are_not_evaluated_or_stored(store: Store) -> Non
 
 
 def test_queries_of_device_seen_in_same_run_are_matched(store: Store) -> None:
+    """Sichtungen zuerst: Die neue Adresse aus demselben Lauf gilt schon für dessen Anfragen."""
+    engine = Engine(store)
+    _setup_iot_device(store, engine, trust=TrustLevel.KNOWN)
+    result = engine.process(
+        sightings=[DeviceSighting(mac=MAC_A, at=T0, ip=IP_B)],
+        queries=[DnsQuery(client_ip=IP_B, domain="example.com", at=T0)],
+        now=T0,
+    )
+    assert result.queries_unmatched == 0
+    assert store.device_domains(MAC_A) == ["example.com"]
+
+
+def test_queries_of_unclassified_device_are_not_stored(store: Store) -> None:
     result = Engine(store).process(
         sightings=[DeviceSighting(mac=MAC_B, at=T0, ip=IP_B)],
         queries=[DnsQuery(client_ip=IP_B, domain="example.com", at=T0)],
         now=T0,
     )
-    assert result.queries_unmatched == 0
-    assert store.device_domains(MAC_B) == ["example.com"]
+    assert result.queries_unmatched == 0  # zugeordnet, aber nicht freigegeben
+    assert [i.rule for i in result.incidents] == ["new_device"]
+    assert store.device_domains(MAC_B) == []
+    assert store.dns_hourly(since=T0) == []
 
 
 def test_learn_only_imports_inventory_without_incidents(store: Store) -> None:
@@ -100,7 +144,7 @@ def test_learn_only_imports_inventory_without_incidents(store: Store) -> None:
     )
     assert result.new_devices == 1
     assert result.incidents == []
-    assert store.device_domains(MAC_A) == ["example.com"]
+    assert store.device_domains(MAC_A) == []  # nicht eingestuft: nur Inventar
 
     # Danach normal: bekanntes Gerät still, wirklich neues Gerät meldet sich.
     later = engine.process(

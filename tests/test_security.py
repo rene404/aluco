@@ -65,6 +65,8 @@ def test_ai_context_has_no_full_query(store: Store) -> None:
     engine = Engine(store)
     engine.process(sightings=[DeviceSighting(mac=MAC_A, at=T0, ip=IP_A)], now=T0, learn_only=True)
     set_trust(store, MAC_A, TrustLevel.IOT)
+    # Lernphase für "neue Domain" beginnt mit der ersten gespeicherten Domain.
+    engine.process(queries=[DnsQuery(client_ip=IP_A, domain="baseline.example", at=T0)], now=T0)
     later = T0 + timedelta(days=10)
     engine.process(
         sightings=[DeviceSighting(mac=MAC_A, at=later, ip=IP_A)],
@@ -92,6 +94,8 @@ def test_known_domains_are_most_used(store: Store) -> None:
     engine = Engine(store)
     engine.process(sightings=[DeviceSighting(mac=MAC_A, at=T0, ip=IP_A)], now=T0, learn_only=True)
     set_trust(store, MAC_A, TrustLevel.IOT)
+    # Lernphase für "neue Domain" beginnt mit der ersten gespeicherten Domain.
+    engine.process(queries=[DnsQuery(client_ip=IP_A, domain="baseline.example", at=T0)], now=T0)
     now = T0 + timedelta(days=10)
     queries = [DnsQuery(client_ip=IP_A, domain="aaa.example", at=now)]
     queries += [DnsQuery(client_ip=IP_A, domain="zzz.example", at=now)] * 5

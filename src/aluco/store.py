@@ -406,6 +406,13 @@ class Store:
         )
         return False
 
+    def first_domain_at(self, mac: str) -> datetime | None:
+        """Seit wann Aluco Domains dieses Geräts kennt; None ohne gespeicherte Domain."""
+        row = self._db.execute(
+            "SELECT min(first_seen) FROM device_domains WHERE mac = ?", (mac,)
+        ).fetchone()
+        return _dt(row[0]) if row[0] else None
+
     def device_domains(self, mac: str) -> list[str]:
         rows = self._db.execute(
             "SELECT domain FROM device_domains WHERE mac = ? ORDER BY domain", (mac,)
