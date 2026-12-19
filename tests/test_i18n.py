@@ -385,15 +385,15 @@ def test_english_context_prompt_and_history(english: None) -> None:
     assert "<incident>" in ai.user_message("X", json_only=True)
     for value in ('"verdaechtig"', '"pruefen"', '"sperren"', '"beobachten"'):
         assert value in SYSTEM_PROMPT_EN  # feste Antwortwerte bleiben sprachneutral
-    [case] = [c for c in load_cases() if c.id == "kombi-neues-geraet-dann-schad"]
+    [case] = [c for c in load_cases() if c.id == "kombi-upload-nach-autostart"]
     ctx = case.context()
-    assert ctx["rule"] == "new_device" and ctx["random_mac"] is True
-    assert ctx["rule_description"].startswith("A device with a previously unknown MAC")
-    assert ctx["device"]["trust_level"] == "unknown"
+    assert ctx["rule"] == "agent_upload"
+    assert ctx["rule_description"].startswith("On a private laptop, a program uploaded")
+    assert ctx["device"]["trust_level"] == "known"
     assert ctx["other_incidents_of_device"] == [
         {
-            "incident": "Malicious domain",
-            "time": "5 min after",
+            "incident": "Laptop: new autostart",
+            "time": "60 min before",
             "status": "new",
             "ai_verdict": "verdaechtig",
         }

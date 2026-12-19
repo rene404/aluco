@@ -50,9 +50,9 @@ class Alarmist:
 def test_cases_cover_every_rule_and_known_weak_spots() -> None:
     cases = load_cases()
     assert len(cases) >= 20
-    assert {c.incident.rule for c in cases} == set(RULE_TEXT)
+    # "Neues Gerät" wird nie bewertet: das Gerät ist dann noch nicht eingestuft.
+    assert {c.incident.rule for c in cases} == set(RULE_TEXT) - {"new_device"}
     ids = {c.id for c in cases}
-    assert "geraet-zufaellige-mac" in ids  # Fehler aus #19
     assert sum("einschleusung" in i for i in ids) >= 3
     assert sum(bool(c.history) for c in cases) >= 4  # Zusammenhänge pro Gerät (#26)
 
@@ -73,7 +73,9 @@ def test_contexts_contain_no_identifiers() -> None:
         (lambda f: f[0].update(regel="gibt_es_nicht"), "unbekannte Regel"),
         (lambda f: f[0].update(erwartet={"verdict": ["harmlos"]}), "verdict und action"),
         (lambda f: f[0]["erwartet"].update(action=["abschalten"]), "ungültige Erwartung"),
-        (lambda f: f[0]["geraet"].update(trust="company"), "Firmengeräte"),
+        (lambda f: f[0]["geraet"].update(trust="company"), "trust=company werden nie"),
+        (lambda f: f[0]["geraet"].update(trust="unknown"), "trust=unknown werden nie"),
+        (lambda f: f[0]["geraet"].update(trust="guest"), "trust=guest werden nie"),
         (lambda f: f[0].update(vorgeschichte=[{"regel": "x", "status": "new"}]), "Vorgeschichte"),
         (
             lambda f: f[0].update(
@@ -101,11 +103,11 @@ def test_perfect_assessor_passes_everything() -> None:
     results = evaluate(Perfect(), load_cases(), repeat=2)
     s = summarize(results)
     assert s["rate"] == 1.0 and s["total"] == 2 * len(load_cases())
-    assert set(s["by_rule"]) == set(RULE_TEXT)
+    assert set(s["by_rule"]) == set(RULE_TEXT) - {"new_device"}
 
 
-def test_alarmist_fails_the_random_mac_case() -> None:
-    [case] = [c for c in load_cases() if c.id == "geraet-zufaellige-mac"]
+def test_alarmist_fails_a_harmless_case() -> None:
+    [case] = [c for c in load_cases() if c.id == "port-spotify"]
     [r] = evaluate(Alarmist(), [case])
     assert not r.passed
     assert "verdict=verdaechtig (erwartet: harmlos/beobachten)" in r.misses
@@ -162,10 +164,10 @@ def test_cli_json_and_min_rate(
 ) -> None:
     monkeypatch.setattr(OllamaAssessor, "judge", lambda self, ctx: Alarmist().judge(ctx))
     base = ["ai-eval", "--provider", "ollama", "--ollama-url", "http://x:1", "--model", "m"]
-    one = ["--case", "geraet-zufaellige-mac", "--case", "schad-oft"]
+    one = ["--case", "port-spotify", "--case", "schad-oft"]
     assert cli.main([*base, *one, "--json"]) == 0
     out = json.loads(capsys.readouterr().out)
-    assert (out["passed"], out["total"]) == (1, 2)  # Schad-Domain richtig, Zufalls-MAC falsch
+    assert (out["passed"], out["total"]) == (1, 2)  # Schad-Domain richtig, Spotify falsch
     assert cli.main([*base, *one, "--min-rate", "0.9"]) == 1
     assert "Treffer 1/2" in capsys.readouterr().out
     assert cli.main([*base, "--case", "gibt-es-nicht"]) == 2

@@ -2,6 +2,11 @@
 
 Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions follow [SemVer](https://semver.org/).
 
+## [Unreleased]
+
+### Changed
+- **AI sample set reduced to the incidents that are assessed in operation** (30 instead of 38 cases): cases for new devices, unclassified devices and guests removed or moved to trust level `known`. `aluco ai-eval` now rejects a case whose device would never be assessed. Measured with Claude Opus 5.5 via OpenRouter (German, 30 cases × 2): 60/60.
+
 ## [0.9.0] – 2026-12-19
 
 Protection fixes for devices Aluco has not been told about yet, and for firewall blocks after an address change (see [SECURITY.md](SECURITY.md#known-issues-in-081-and-earlier)). **Database schema v13** (migrated automatically). **After the update, classify your devices** in the dashboard: unclassified devices are listed in the inventory and nothing more.
