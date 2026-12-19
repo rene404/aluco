@@ -22,7 +22,7 @@ Devices  +  server (e.g. Raspberry Pi): AdGuard Home, NetAlertX, Aluco dashboard
 
 - **Adapter architecture:** Data sources (AdGuard Home, NetAlertX, OPNsense, Suricata, endpoint agent) and actions (blocking) sit behind interfaces. Other systems such as UniFi, OpenWrt or MikroTik can be plugged in.
 - **Don't rebuild detection:** Proven tools provide the data; Aluco provides the aggregation, the incident workflow, actions and AI pre-assessment.
-- **Disconnect only manually, with confirmation.** The only automatic action: unknown new device → quarantine.
+- **Disconnect only manually, with confirmation.** Aluco never disconnects a device on its own. A device can be disconnected only after it has been classified, while its address is confirmed (online, seen within the last 2 hours, and no other device holds the address) and while no protected or company device carries the same hostname.
 - **Protected list:** Infrastructure (firewall, Aluco server) and marked devices can never be blocked.
 - **Company devices passive only:** online/offline and data volume. No agents, no automatic rules, no data to the AI.
 - **Privacy:** Logs kept for 30 days by default; data sent to the AI is minimized/anonymized, or a local model is used.

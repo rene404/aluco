@@ -6,6 +6,7 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versio
 
 ### Fixed
 - **DNS data of unclassified devices was stored and evaluated**, from the first run on. A device with trust level `unknown` can be a company device (second network adapter, new MAC address). Aluco now stores no domains and no DNS statistics for such a device and checks none of its queries against the DNS rules, in the learning run as well. The device stays in the inventory and is still reported as a new device. **Classify your devices** (`known`, `iot`, `guest`) to have their DNS queries evaluated; data stored before the update is not touched by this change. The decision is made in one place, `aluco/policy.py`.
+- **An unclassified device could be disconnected**, and with a shared IP address the block hit the address of a protected device. Disconnecting now needs a classified device (`known`, `iot`, `guest`) whose address is confirmed: online, seen within the last 2 hours, and no other device holds the address. A device with the same hostname as a protected or company device is not disconnected either. To disconnect a foreign device, classify it as `guest` first. `docs/architecture.md` no longer mentions an automatic quarantine; Aluco never had one.
 - **"New domain" learning phase starts with the first stored domain** instead of the first sighting. An IoT device that is classified more than 7 days after it first appeared would otherwise report every domain as new, because nothing was stored before.
 
 ## [0.8.1] – 2026-12-13
