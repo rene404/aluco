@@ -21,6 +21,7 @@ from aluco.engine import Engine
 from aluco.incidents import TransitionError
 from aluco.model import (
     BlockOrigin,
+    BlockState,
     Device,
     DeviceSighting,
     IncidentStatus,
@@ -569,3 +570,62 @@ def test_cli_refuses_protect_while_disconnected(
     assert main(["device", "protect", MAC_A]) == 1
     assert "erst freigeben" in capsys.readouterr().err
     assert main(["device", "set-trust", MAC_A, "company"]) == 1
+
+
+# --- Abgleich gegen den heutigen Inhaber der Adresse (Schema v13) ------------------------
+
+
+def _taken_over(store: Store, blocker: FakeBlocker, **holder: Any) -> None:
+    """MAC_A ist getrennt, MAC_B übernimmt dessen Adresse."""
+    disconnect(store, blocker, _incident_for(store))
+    Engine(store).process(sightings=[DeviceSighting(mac=MAC_B, at=T0, ip=IP_A)], now=T0)
+    d = store.device(MAC_B)
+    assert d is not None
+    store.save_device(Device(**{**{f: getattr(d, f) for f in d.__slots__}, **holder}))
+
+
+def test_own_block_is_lifted_when_address_is_reassigned(store: Store) -> None:
+    blocker = FakeBlocker()
+    _taken_over(store, blocker)
+    result = resync(store, blocker)
+    assert result.released and not result.urgent and blocker.ips == set()
+    assert store.block(MAC_A) is None and _events(store, "block_released") == 1
+    assert resync(store, blocker).released == []
+
+
+def test_legacy_block_on_reassigned_address_is_a_conflict(store: Store) -> None:
+    blocker = FakeBlocker()
+    _taken_over(store, blocker, trust=TrustLevel.COMPANY)
+    store._db.execute("UPDATE blocks SET origin = 'legacy'")
+    result = resync(store, blocker)
+    assert result.urgent and len(result.warnings) == 1 and blocker.ips == {IP_A}
+    assert store.block(MAC_A)["state"] is BlockState.CONFLICT  # type: ignore[index]
+    assert resync(store, blocker).warnings == []  # nur einmal gemeldet
+    release(store, blocker, MAC_A)  # Auflösung von Hand
+    assert blocker.ips == set() and store.block(MAC_A) is None
+
+
+def test_failed_release_is_finished_when_entry_disappears(store: Store) -> None:
+    class Stuck(FakeBlocker):
+        def unblock(self, ip: str) -> None:
+            raise AdapterError("Firewall nicht erreichbar")
+
+    blocker = Stuck()
+    _taken_over(store, blocker)
+    result = resync(store, blocker)
+    assert result.warnings and result.released == []
+    assert store.block(MAC_A)["state"] is BlockState.RELEASE_FAILED  # type: ignore[index]
+    blocker.ips.clear()  # z. B. von Hand in OPNsense entfernt
+    assert resync(store, blocker).released and store.block(MAC_A) is None
+
+
+def test_block_does_not_follow_to_unconfirmed_address(store: Store) -> None:
+    blocker = FakeBlocker()
+    disconnect(store, blocker, _incident_for(store))
+    d = store.device(MAC_A)
+    assert d is not None
+    store.save_device(Device(**{**{f: getattr(d, f) for f in d.__slots__}, "online": False}))
+    store._db.execute("UPDATE devices SET ip = '192.0.2.77'")
+    result = resync(store, blocker)
+    assert result.moved == [] and len(result.warnings) == 1 and blocker.ips == {IP_A}
+    assert _events(store, "block_conflict") == 1

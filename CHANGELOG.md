@@ -14,6 +14,8 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versio
 
 - **A block is now tied to its origin** (**database schema v13**, migrated automatically, only new columns). When a device is disconnected, Aluco first reads the firewall alias and records whether the address was already there. Blocks from before the update count as `legacy`: origin unknown. Aluco also remembers the address a device held last, and does not disconnect a device on the last address of a protected or company device. After the update an older Aluco version no longer starts with this database; to go back, restore the backup taken before the update.
 
+- **A block stayed on an address after the blocked device had left it**, for every kind of device, without a warning – so a company or protected device that got the address next was cut off. On every run Aluco now checks who holds each blocked address today. A block Aluco set itself is lifted from the firewall when another device holds the address; a block of unknown origin (from before this update, or an entry that was already in the alias) is left untouched and reported as a conflict until it is released by hand. A block follows a device to a new address only if that address is confirmed. Push alerts about a protected or company device have high priority.
+
 ### Changed
 - **Guests (`guest`) are checked against threat lists only.** Aluco no longer stores domains or DNS statistics for a guest, does not evaluate "newly registered domain" for it and sends none of its incidents to the AI. A guest can still be disconnected.
 

@@ -66,6 +66,8 @@ run_once() { dc run --rm -T aluco once 2>&1 || true; }
 out=$(run_once)
 [[ "$out" == *"Lernmodus"* ]] || fail "erster Lauf war kein Lernlauf: $out"
 ok "erster Lauf lernt"
+# DNS wertet Aluco nur für eingestufte Geräte aus – der Host fragt im Test an.
+dc run --rm -T aluco device set-trust 00:00:5e:00:53:04 known >/dev/null
 add_device 02:00:5e:00:53:99 "(unknown)" 192.0.2.99
 out=$(run_once)
 [[ "$out" == *"(1 neu)"* ]] || fail "neues Gerät nicht erkannt: $out"

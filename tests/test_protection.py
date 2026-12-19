@@ -1,8 +1,7 @@
 """Schutztests T01–T07: gewünschtes Verhalten für nicht eingestufte Geräte und Sperren.
 
-Jeder Test beschreibt das Soll. Tests mit ``violates(...)`` scheitern am Stand 0.8.1 an genau
-der benannten Zusicherung (``raises=AssertionError``, ``strict=True``): Ein anderer Fehler
-oder ein unerwartetes Bestehen lässt die Suite rot werden. Die Korrektur entfernt den Marker.
+Jeder Test beschreibt das Soll. Am Stand 0.8.1 scheiterten die meisten an genau einer
+Zusicherung; die Korrekturen S1 und S2 haben sie der Reihe nach grün gemacht.
 
 Nur synthetische Daten: SQLite im Arbeitsspeicher, simulierte Listen, KI, Push und Firewall.
 Die Tests simulieren Sichtungen nach einem Adresswechsel, keinen DHCP-Server und keinen
@@ -53,14 +52,6 @@ MAC_C = "00:00:5e:00:53:04"
 HOSTNAME = "test-laptop"
 LISTED, RECENT = "listed.example", "recent.example"
 MINUTE = timedelta(minutes=1)
-
-
-def violates(fixed_by: str) -> pytest.MarkDecorator:
-    return pytest.mark.xfail(
-        reason=f"Schutzverletzung in 0.8.1, behoben in {fixed_by}",
-        raises=AssertionError,
-        strict=True,
-    )
 
 
 # --- Simulierte Komponenten -----------------------------------------------------------
@@ -369,7 +360,6 @@ def _no_silent_takeover(
 @pytest.mark.parametrize(
     "holder_trust", [TrustLevel.UNKNOWN, TrustLevel.KNOWN, TrustLevel.COMPANY], ids=str
 )
-@violates("bugfix/block-resync")
 def test_t04_block_is_checked_against_current_holder(
     store: Store, own_block: bool, holder_trust: TrustLevel
 ) -> None:
@@ -390,7 +380,6 @@ def test_t04_block_is_checked_against_current_holder(
 # --- T05: geschütztes A erhält seine alte Adresse zurück ------------------------------
 
 
-@violates("bugfix/block-resync")
 def test_t05_protected_device_returns_to_blocked_address(store: Store) -> None:
     """A → B → A mit gleicher IP. Die Sperre von B ist Altbestand aus der Zeit vor dem Update."""
     engine = Engine(store)
@@ -429,7 +418,6 @@ def test_t06_entries_without_local_block_stay_untouched(store: Store) -> None:
     assert firewall.ips == {foreign, IP_A}
 
 
-@violates("bugfix/block-resync")
 def test_t06_entry_present_before_disconnect_is_not_removed(store: Store) -> None:
     """Die Adresse stand schon im Alias, bevor Aluco trennte: Herkunft ungeklärt."""
     firewall = Firewall(IP_B)
@@ -441,7 +429,6 @@ def test_t06_entry_present_before_disconnect_is_not_removed(store: Store) -> Non
     assert sync.warnings  # Konflikt sichtbar
 
 
-@violates("bugfix/block-resync")
 def test_t06_failed_release_is_visible_and_retried_once(store: Store) -> None:
     firewall = Firewall()
     _blocked_then_taken_over(store, firewall, own_block=True, holder_trust=TrustLevel.KNOWN)

@@ -321,7 +321,8 @@ _HIDE_BEHAVIOUR_EVENTS = f"""NOT (
     kind IN ('incident', 'incident_status')
     AND device_mac IS NOT NULL
     AND device_mac IN (SELECT mac FROM devices WHERE trust IN ({_NO_BEHAVIOUR_LIST}))
-    AND tag NOT IN ('released', 'block_missing', 'block_protected')
+    AND tag NOT IN ('released', 'block_missing', 'block_protected', 'block_released',
+                    'block_conflict', 'release_failed')
     AND NOT EXISTS (
         SELECT 1 FROM incidents i
         WHERE i.device_mac = events.device_mac
@@ -1052,6 +1053,9 @@ class Store:
 
     def blocks(self) -> dict[str, dict[str, object]]:
         return {r["device_mac"]: _block(r) for r in self._db.execute("SELECT * FROM blocks")}
+
+    def set_block_state(self, mac: str, state: BlockState) -> None:
+        self._db.execute("UPDATE blocks SET state = ? WHERE device_mac = ?", (state.value, mac))
 
     def delete_block(self, mac: str) -> int:
         return self._db.execute("DELETE FROM blocks WHERE device_mac = ?", (mac,)).rowcount

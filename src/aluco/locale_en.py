@@ -446,6 +446,22 @@ EN: dict[str, str] = {
     "{name} nicht erreichbar": "{name} unreachable",
     "Aluco: Abweichung bei einer Gerätesperre": "Aluco: mismatch in a device block",
     "Details in der Chronik.": "Details in the timeline.",
+    "{label}: Sperre aufgehoben, Adresse neu vergeben": "{label}: block lifted, address reassigned",
+    "IP {ip} hält jetzt {holder}. Aluco hat sie aus dem Quarantäne-Alias genommen und sperrt {label} nicht von selbst neu.": (
+        "IP {ip} is now held by {holder}. Aluco removed it from the quarantine alias and does "
+        "not block {label} again on its own."
+    ),
+    "ein anderes Gerät": "another device",
+    "{label}: Sperre ließ sich nicht aufheben": "{label}: block could not be lifted",
+    "IP {ip} hält jetzt {other}, steht aber weiter im Quarantäne-Alias. Aluco versucht es im nächsten Lauf erneut.": (
+        "IP {ip} is now held by {other} but is still in the quarantine alias. Aluco tries "
+        "again on the next run."
+    ),
+    "{label}: Sperre im Konflikt": "{label}: block in conflict",
+    "IP {ip}: {other}. Die Herkunft des Eintrags ist ungeklärt oder die neue Adresse nicht sicher – Aluco ändert an der Firewall nichts. In Aluco freigeben.": (
+        "IP {ip}: {other}. The origin of the entry is unknown or the new address is not "
+        "confirmed – Aluco changes nothing in the firewall. Release it in Aluco."
+    ),
     "{label}: Sperre fehlt in der Firewall": "{label}: block missing in the firewall",
     "IP {ip} steht nicht mehr im Quarantäne-Alias. Aluco sperrt nicht von selbst neu – in Aluco freigeben oder erneut trennen.": "IP {ip} is no longer in the quarantine alias. Aluco does not block again on its own – release or disconnect again in Aluco.",
     "{label}: geschützt, aber getrennt": "{label}: protected, but disconnected",
