@@ -4,6 +4,8 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versio
 
 ## [Unreleased]
 
+Protection fixes for devices Aluco has not been told about yet, and for firewall blocks after an address change (see [SECURITY.md](SECURITY.md#known-issues-in-081-and-earlier)). **Database schema v13** (migrated automatically). **After the update, classify your devices** in the dashboard: unclassified devices are listed in the inventory and nothing more.
+
 ### Added
 - **Exclude whole networks** with `ALUCO_EXCLUDE_NETS` (CIDR, comma-separated), e.g. a company VLAN: device sightings and DNS queries from these networks are dropped before evaluation and never appear in Aluco.
 - **Hint in the overview** while devices are not classified, with a link to the filtered device list.
@@ -13,11 +15,8 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versio
 - **An unclassified device could be disconnected**, and with a shared IP address the block hit the address of a protected device. Disconnecting now needs a classified device (`known`, `iot`, `guest`) whose address is confirmed: online, seen within the last 2 hours, and no other device holds the address. A device with the same hostname as a protected or company device is not disconnected either. To disconnect a foreign device, classify it as `guest` first. `docs/architecture.md` no longer mentions an automatic quarantine; Aluco never had one.
 - **Data of unclassified devices could still be used after it was stored**: by the AI assessment, in push alerts, through the MCP server and on the device page. Each of these now asks `aluco/policy.py` right before it uses the data, so a device that is downgraded after an incident was queued is covered as well. For an unclassified device there is no AI assessment (also not for "new device"), the push alert for a new device carries no hostname, IP or MAC address, and the MCP server and the dashboard show inventory data only. Data that is already stored is hidden, not deleted: incidents about behaviour, timeline entries, domains, statistics and laptop agent data come back when the device is classified as `known` or `iot`.
 - **Laptop agents are accepted on `known` devices only.** An existing agent on a device with another trust level is rejected until the device is classified as `known`.
-
 - **"New domain" learning phase starts with the first stored domain** instead of the first sighting. An IoT device that is classified more than 7 days after it first appeared would otherwise report every domain as new, because nothing was stored before.
-
 - **A block is now tied to its origin** (**database schema v13**, migrated automatically, only new columns). When a device is disconnected, Aluco first reads the firewall alias and records whether the address was already there. Blocks from before the update count as `legacy`: origin unknown. Aluco also remembers the address a device held last, and does not disconnect a device on the last address of a protected or company device. After the update an older Aluco version no longer starts with this database; to go back, restore the backup taken before the update.
-
 - **A block stayed on an address after the blocked device had left it**, for every kind of device, without a warning – so a company or protected device that got the address next was cut off. On every run Aluco now checks who holds each blocked address today. A block Aluco set itself is lifted from the firewall when another device holds the address; a block of unknown origin (from before this update, or an entry that was already in the alias) is left untouched and reported as a conflict until it is released by hand. A block follows a device to a new address only if that address is confirmed. Push alerts about a protected or company device have high priority.
 
 ### Changed
