@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ipaddress
 import logging
 import shutil
 import urllib.error
@@ -12,7 +13,7 @@ from typing import Any
 
 from aluco.adapters.base import AdapterError, DeviceSource, DnsSource
 from aluco.ai import AssessmentError, Assessor, assess_incident, may_assess
-from aluco.config import Config, FirewallSettings
+from aluco.config import Config, FirewallSettings, Network
 from aluco.engine import Engine, RunResult
 from aluco.health import Problem, check_sources
 from aluco.i18n import _
@@ -88,7 +89,9 @@ class Runner:
         disk_path: Path | None = None,
         blocker: Blocker | None = None,
         source_alert_after: timedelta = timedelta(minutes=30),
+        exclude_nets: tuple[Network, ...] = (),
     ) -> None:
+        self._exclude = exclude_nets
         self._source_alert_after = source_alert_after
         self._intel = threat_intel
         self._nrd = nrd
@@ -149,6 +152,11 @@ class Runner:
             queries.extend(fetched)
             if fetched:
                 new_cursors[dns_source.name] = max(q.at for q in fetched).isoformat()
+
+        # Ausgeschlossene Netze vor der Engine verwerfen: kein Inventar, keine DNS-Daten.
+        if self._exclude:
+            sightings = [s for s in sightings if not self._excluded(s.ip)]
+            queries = [q for q in queries if not self._excluded(q.client_ip)]
 
         # Erster Lauf (leeres Inventar): nur lernen, sonst ist jedes Gerät "neu".
         learn_only = not self._store.devices()
@@ -246,6 +254,15 @@ class Runner:
             return False
         log.info("Wochenbericht gesendet: %s", report.headline)
         return True
+
+    def _excluded(self, ip: str | None) -> bool:
+        if not ip:
+            return False
+        try:
+            address = ipaddress.ip_address(ip)
+        except ValueError:
+            return False
+        return any(address in net for net in self._exclude)
 
     def _pending_assessments(
         self,
@@ -436,6 +453,7 @@ def build_runner(cfg: Config, store: Store) -> Runner:
         disk_path=cfg.db_path.parent,
         blocker=firewall,
         source_alert_after=timedelta(minutes=cfg.source_alert_minutes),
+        exclude_nets=cfg.exclude_nets,
     )
 
 
