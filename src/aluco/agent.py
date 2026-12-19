@@ -9,7 +9,8 @@ Gegen Fehlalarme bei offenen Ports (#57): Ports werden in den ersten Stunden nac
 Bericht nur gelernt (Systemdienste öffnen nicht alle sofort einen Port), Zufallsports von
 macOS-Systemprogrammen nicht gemeldet, solange SIP an ist, und eine Ausnahmeliste greift.
 
-Nur für private Geräte: Firmengeräte können keinen Agenten haben.
+Nur für eigene, als „bekannt“ eingestufte Geräte (``policy.allows``): Firmengeräte, Gäste
+und nicht eingestufte Geräte können keinen Agenten haben.
 """
 
 from __future__ import annotations
@@ -36,6 +37,7 @@ from aluco.model import (
     normalize_mac,
     utcnow,
 )
+from aluco.policy import Action, allows
 
 AGENT_SECTIONS = (
     "system", "os", "listening_ports", "autostart", "logged_in_users",
@@ -304,8 +306,8 @@ def process_report(
     service = IncidentService(store)
     with store.transaction():
         device = store.device(mac)
-        if device is None or device.is_company:
-            raise AgentError("Gerät unbekannt oder Firmengerät – Agent nicht zulässig")
+        if device is None or not allows(device, Action.AGENT):
+            raise AgentError("Gerät unbekannt oder nicht als „bekannt“ eingestuft – kein Agent")
         agent = store.agent(mac)
         # Jede Art (Ports, Autostart, Anmeldungen) wird gelernt, bis ein Bericht davon
         # mindestens einen Eintrag enthält – leere oder halbe Berichte (osquery noch ohne
