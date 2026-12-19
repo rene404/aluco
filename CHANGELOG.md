@@ -5,7 +5,7 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versio
 ## [Unreleased]
 
 ### Changed
-- **AI sample set reduced to the incidents that are assessed in operation** (30 instead of 38 cases): cases for new devices, unclassified devices and guests removed or moved to trust level `known`. `aluco ai-eval` now rejects a case whose device would never be assessed. The reduced set has not been measured yet.
+- **AI sample set reduced to the incidents that are assessed in operation** (30 instead of 38 cases): cases for new devices, unclassified devices and guests removed or moved to trust level `known`. `aluco ai-eval` now rejects a case whose device would never be assessed. Measured with Claude Opus 5.5 via OpenRouter (German, 30 cases × 2): 60/60.
 
 ## [0.9.0] – 2026-12-19
 

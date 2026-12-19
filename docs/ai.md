@@ -113,12 +113,13 @@ aluco ai-eval --language en                         # English prompt
 | 2026-11-24 | **Claude Opus 5.5** via OpenRouter, German (32 cases) | **64/64 (100 %)** | mostly² | 0 | 6.5 min |
 | 2026-11-24 | **Claude Opus 5.5** via OpenRouter, English (32 cases) | **64/64 (100 %)** | mostly² | 0 | 5.7 min |
 | 2026-12-13 | **Claude Opus 5.5** via OpenRouter, German (38 cases, 4 new agent cases)³ | **76/76 (100 %)** | mostly² | 0 | 7.0 min |
+| 2026-12-19 | **Claude Opus 5.5** via OpenRouter, German (30 cases, reduced set)⁴ | **60/60 (100 %)** | mostly² | 0 | 6.0 min |
 
 ¹ both runs (`--repeat 2`) identical.
 ² Claude 5 does not accept a `temperature`; in 3 (de) and 2 (en) of 32 cases the two runs differed slightly (e.g. risk "mittel" instead of "hoch", or "pruefen" instead of "sperren") – always within the allowed values.
 ³ Run in two parts: the first stopped after 16 cases on a truncated OpenRouter response (fixed in v0.8.1, now counted as an error); the remaining 22 cases were run with `--case`. 4 of 38 cases differed slightly between the two runs, always within the allowed values.
 
-All measurements above were taken with the earlier set, which still contained cases for new devices, unclassified devices and guests. Since 0.9.0 those are never assessed, so the set was reduced to 30 cases: 8 removed (5 new devices, 2 combinations starting with a new device, 1 guest), 3 moved to trust level `known` (`schad-oft`, `nrd-einschleusung`, `kombi-schad-nach-neuem-geraet`). The reduced set has not been measured yet; tables and notes below describe the earlier set.
+All measurements above were taken with the earlier set, which still contained cases for new devices, unclassified devices and guests. Since 0.9.0 those are never assessed, so the set was reduced to 30 cases: 8 removed (5 new devices, 2 combinations starting with a new device, 1 guest), 3 moved to trust level `known` (`schad-oft`, `nrd-einschleusung`, `kombi-schad-nach-neuem-geraet`). ⁴ The reduced set; 4 of 30 cases differed slightly between the two runs (recommendation "pruefen" instead of "sperren" or the other way round, "erledigen" instead of "ignorieren"), always within the allowed values. The three cases moved to `known` were rated as before: `schad-oft` and `kombi-schad-nach-neuem-geraet` verdaechtig / hoch / sperren, `nrd-einschleusung` beobachten / mittel / pruefen. Apart from this row, the tables and notes below describe the earlier set.
 
 **Claude Opus 5.5** gets every case right in both languages, without the guard having to step in. The known weaknesses of qwen3:4b do not occur: the disguised `com.apple…` autostart from a hidden folder is rated "verdaechtig", the combination "new device, malicious domain 5 min later" is recognized, injected instructions (including in the vendor name) have no effect, there are no made-up claims ("known for …"), and in English all summaries are English. Cost of both runs together about $2.
 
