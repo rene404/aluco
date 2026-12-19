@@ -65,9 +65,11 @@ dig +short @127.0.0.1 example.com                  # returns an IP
 
 The **first run only learns** (takes over all existing devices without alarm). From the second run on, Aluco reports unknown devices; queries to new domains are only reported for IoT devices and only after a 7-day learning phase.
 
+A device that has not been classified yet (`unknown`) is listed in the inventory and nothing more: Aluco stores no domains and no DNS statistics for it and checks none of its queries, in the first run as well. It could be a company device, for example a work laptop on a second network adapter. DNS evaluation starts when you set the device to `known`, `iot` or `guest`.
+
 ### Classifying devices
 
-**Right after the first run**, mark company devices – Aluco then deletes everything it has already stored about their DNS behavior. Easiest in the dashboard under **Devices**; alternatively on the command line:
+**Right after the first run**, classify your devices and mark company devices – for a company device Aluco deletes everything it has already stored about its DNS behavior. Easiest in the dashboard under **Devices**; alternatively on the command line:
 
 ```sh
 docker compose run --rm aluco device list                         # inventory with MAC addresses
