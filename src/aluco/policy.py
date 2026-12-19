@@ -86,6 +86,14 @@ def disconnect_refusal(store: Any, device: Device, now: datetime) -> str | None:
             other=twin.label,
         )
     if device.ip:
+        former = next((d for d in store.former_holders(device.ip) if not d.can_disconnect), None)
+        if former is not None and former.mac != device.mac:
+            return _(
+                "Die Adresse von {label} gehörte zuletzt dem geschützten Gerät {other} – "
+                "wird nicht getrennt",
+                label=device.label,
+                other=former.label,
+            )
         holder = store.device_by_ip(device.ip)
         if not address_confirmed(device, now) or holder is None or holder.mac != device.mac:
             return _(

@@ -487,6 +487,10 @@ EN: dict[str, str] = {
         "The address of {label} is not confirmed (offline or not seen for a while) – "
         "a block might hit another device"
     ),
+    "Die Adresse von {label} gehörte zuletzt dem geschützten Gerät {other} – wird nicht getrennt": (
+        "The address of {label} last belonged to the protected device {other} – "
+        "it is not disconnected"
+    ),
     "Noch nicht eingestuft – erst einstufen, dann trennen": (
         "Not classified yet – classify it first, then disconnect"
     ),

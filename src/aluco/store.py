@@ -14,6 +14,8 @@ from aluco.ai import Assessment
 from aluco.model import (
     BEHAVIOUR_RULES,
     AiState,
+    BlockOrigin,
+    BlockState,
     Device,
     Event,
     EventKind,
@@ -27,7 +29,7 @@ from aluco.model import (
 )
 from aluco.policy import DNS_TRUST, NO_BEHAVIOUR
 
-SCHEMA_VERSION = 12
+SCHEMA_VERSION = 13
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS devices (
@@ -265,10 +267,22 @@ ALTER TABLE incidents ADD COLUMN ai_attempts INTEGER NOT NULL DEFAULT 0;
 CREATE INDEX IF NOT EXISTS incidents_ai_pending ON incidents(ai) WHERE ai = 'pending';
 """
 
+# v13: Eine Sperre gehört zu einer Adresse, nicht nur zu einem Gerät. Herkunft und Zustand je
+# Sperre; bestehende Sperren gelten als "legacy" (Herkunft ungeklärt), Aluco entfernt sie nie
+# von selbst. Dazu die zuletzt abgegebene Adresse je Gerät: Die Adresse, die ein geschütztes
+# Gerät zuletzt hielt, wird nicht gesperrt. Nur neue Spalten, bestehende Daten bleiben.
+_SCHEMA_V13 = """
+ALTER TABLE blocks ADD COLUMN origin TEXT NOT NULL DEFAULT 'legacy';
+ALTER TABLE blocks ADD COLUMN state TEXT NOT NULL DEFAULT 'active';
+ALTER TABLE devices ADD COLUMN last_ip TEXT;
+ALTER TABLE devices ADD COLUMN last_ip_at TEXT;
+CREATE INDEX IF NOT EXISTS devices_last_ip ON devices(last_ip) WHERE last_ip IS NOT NULL;
+"""
+
 _MIGRATIONS = {
     1: _SCHEMA, 2: _SCHEMA_V2, 3: _SCHEMA_V3, 4: _SCHEMA_V4, 5: _SCHEMA_V5, 6: _SCHEMA_V6,
     7: _SCHEMA_V7, 8: _SCHEMA_V8, 9: _SCHEMA_V9, 10: _SCHEMA_V10, 11: _SCHEMA_V11,
-    12: _SCHEMA_V12,
+    12: _SCHEMA_V12, 13: _SCHEMA_V13,
 }  # fmt: skip
 
 
@@ -382,11 +396,30 @@ class Store:
         ).fetchone()
         return _device(row) if row else None
 
-    def release_ip(self, ip: str, keep_mac: str) -> int:
-        """IP gehört jetzt ``keep_mac``: bei allen anderen Geräten entfernen (DHCP-Wechsel)."""
+    def release_ip(self, ip: str, keep_mac: str, at: datetime) -> int:
+        """IP gehört jetzt ``keep_mac``: bei allen anderen Geräten entfernen (DHCP-Wechsel).
+
+        Wer sie abgibt, behält sie als zuletzt gehaltene Adresse vermerkt.
+        """
         return self._db.execute(
-            "UPDATE devices SET ip = NULL WHERE ip = ? AND mac != ?", (ip, keep_mac)
+            "UPDATE devices SET ip = NULL, last_ip = ip, last_ip_at = ? WHERE ip = ? AND mac != ?",
+            (_ts(at), ip, keep_mac),
         ).rowcount
+
+    def note_former_ip(self, mac: str, ip: str, at: datetime) -> None:
+        """Ein Gerät hat selbst die Adresse gewechselt: die alte vermerken."""
+        self._db.execute(
+            "UPDATE devices SET last_ip = ?, last_ip_at = ? WHERE mac = ?", (ip, _ts(at), mac)
+        )
+
+    def former_holders(self, ip: str) -> list[Device]:
+        """Geräte, die ``ip`` zuletzt hielten und sie abgegeben haben, jüngste Abgabe zuerst."""
+        rows = self._db.execute(
+            "SELECT * FROM devices WHERE last_ip = ? AND (ip IS NULL OR ip != ?) "
+            "ORDER BY last_ip_at DESC",
+            (ip, ip),
+        ).fetchall()
+        return [_device(r) for r in rows]
 
     def devices(self) -> list[Device]:
         rows = self._db.execute("SELECT * FROM devices ORDER BY last_seen DESC").fetchall()
@@ -997,11 +1030,20 @@ class Store:
 
     # --- Getrennte Geräte (Firewall) -----------------------------------------------
 
-    def save_block(self, mac: str, ip: str, at: datetime, incident_id: int | None) -> None:
+    def save_block(
+        self,
+        mac: str,
+        ip: str,
+        at: datetime,
+        incident_id: int | None,
+        origin: BlockOrigin = BlockOrigin.LEGACY,
+    ) -> None:
+        """Sperre vermerken. Ohne Angabe gilt die Herkunft als ungeklärt – die vorsichtige
+        Annahme. Besteht die Sperre schon, ändert sich nur die Adresse, nie die Herkunft."""
         self._db.execute(
-            "INSERT INTO blocks (device_mac, ip, blocked_at, incident_id) VALUES (?, ?, ?, ?) "
-            "ON CONFLICT(device_mac) DO UPDATE SET ip = excluded.ip",
-            (mac, ip, _ts(at), incident_id),
+            "INSERT INTO blocks (device_mac, ip, blocked_at, incident_id, origin) "
+            "VALUES (?, ?, ?, ?, ?) ON CONFLICT(device_mac) DO UPDATE SET ip = excluded.ip",
+            (mac, ip, _ts(at), incident_id, origin.value),
         )
 
     def block(self, mac: str) -> dict[str, object] | None:
@@ -1121,4 +1163,6 @@ def _block(r: sqlite3.Row) -> dict[str, object]:
         "ip": r["ip"],
         "blocked_at": _dt(r["blocked_at"]),
         "incident_id": r["incident_id"],
+        "origin": BlockOrigin(r["origin"]),
+        "state": BlockState(r["state"]),
     }

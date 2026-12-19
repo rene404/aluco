@@ -14,7 +14,7 @@ from typing import Any, Protocol
 
 from aluco.i18n import _
 from aluco.incidents import ALLOWED_TRANSITIONS, IncidentService, TransitionError
-from aluco.model import Event, EventKind, IncidentStatus, utcnow
+from aluco.model import BlockOrigin, Event, EventKind, IncidentStatus, utcnow
 from aluco.policy import disconnect_refusal
 
 
@@ -46,12 +46,15 @@ def disconnect(
         raise TransitionError(refusal)
     if not device.ip:
         raise QuarantineError(f"{device.label} hat keine bekannte IP-Adresse")
+    # Vor dem Eintragen lesen: Stand die Adresse schon im Alias, hat Aluco sie nicht gesetzt
+    # und entfernt sie später auch nicht von selbst.
+    origin = BlockOrigin.PREEXISTING if device.ip in blocker.blocked() else BlockOrigin.ALUCO
     blocker.block(device.ip)  # wirft AdapterError → nichts wird als getrennt markiert
     with store.transaction():
         updated = IncidentService(store).transition(
             incident_id, IncidentStatus.DISCONNECTED, note=note, at=now
         )
-        store.save_block(device.mac, device.ip, now, incident_id)
+        store.save_block(device.mac, device.ip, now, incident_id, origin)
         store.add_event(
             Event(
                 id=None,
