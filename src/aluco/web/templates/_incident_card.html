@@ -49,7 +49,9 @@
           <button type="submit" name="status" value="{{ target.value }}" class="btn {{ 'btn-primary' if target.value == 'resolved' else '' }}">{{ _(ACTION_DE[target]) }}</button>
           {% endfor %}
           {% if is_open %}
-          {% if firewall_enabled and d and d.can_disconnect and d.ip %}
+          {% if firewall_enabled and d and d.can_disconnect and not may_disconnect(d) %}
+          <button type="button" class="btn btn-disabled" disabled title="{{ _('Noch nicht eingestuft – erst einstufen, dann trennen') }}">{{ _("Trennen") }}</button>
+          {% elif firewall_enabled and d and d.can_disconnect and d.ip %}
           <button type="submit" name="status" value="disconnected" class="btn btn-danger" hx-vals='{"confirm": "ja"}' hx-confirm="{{ _('{label} ({ip}) wirklich vom Internet trennen? Freigeben geht im Gerätedetail.', label=d.label, ip=d.ip) }}">{{ _("Trennen") }}</button>
           {% elif firewall_enabled and d and not d.can_disconnect %}
           <button type="button" class="btn btn-disabled" disabled title="{{ _('Schutzliste oder Firmengerät – wird nie getrennt') }}">{{ _("Trennen") }}</button>

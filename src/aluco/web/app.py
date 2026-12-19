@@ -61,6 +61,7 @@ from aluco.model import (
     normalize_mac,
     utcnow,
 )
+from aluco.policy import Action, allows
 from aluco.quarantine import Blocker, QuarantineError, disconnect, release
 from aluco.store import Store
 from aluco.web import views
@@ -221,6 +222,7 @@ def create_app(
         explain=views.explain,
         ai_enabled=assessor is not None,
         firewall_enabled=blocker is not None,
+        may_disconnect=lambda d: allows(d, Action.DISCONNECT),
     )
     templates.filters["local"] = lambda dt: dt.astimezone(tz).strftime(i18n._("%d.%m.%Y %H:%M"))
     templates.filters["localdate"] = lambda dt: dt.astimezone(tz).strftime(i18n._("%d.%m.%Y"))

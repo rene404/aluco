@@ -9,7 +9,7 @@ from __future__ import annotations
 import hashlib
 import re
 from dataclasses import dataclass, field, replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from enum import IntEnum, StrEnum
 
 _CONTROL_RE = re.compile(r"[\x00-\x1f\x7f-\x9f]")
@@ -28,6 +28,16 @@ def clean_text(value: str | None, max_len: int = 200) -> str | None:
         return None
     cleaned = _CONTROL_RE.sub("", value).strip()[:max_len]
     return cleaned or None
+
+
+# Wie lange nach der letzten Sichtung eine IP noch als die des Geräts gilt.
+STALE_AFTER = timedelta(hours=2)
+
+
+def address_confirmed(device: Device, at: datetime) -> bool:
+    """Hält das Gerät seine IP noch? Offline oder lange nicht gesehen: womöglich abgegeben
+    (DHCP) – z. B. an ein Firmengerät."""
+    return device.online is not False and at - device.last_seen <= STALE_AFTER
 
 
 def is_local_name(domain: str) -> bool:

@@ -31,6 +31,7 @@ from aluco.model import (
     NotifyState,
     utcnow,
 )
+from aluco.policy import disconnect_refusal
 
 S = IncidentStatus
 ALLOWED_TRANSITIONS: dict[IncidentStatus, frozenset[IncidentStatus]] = {
@@ -139,10 +140,9 @@ class IncidentService:
             raise TransitionError(
                 _("{old} → {new} ist nicht erlaubt", old=incident.status, new=new_status)
             )
-        if new_status is IncidentStatus.DISCONNECTED:
-            self._check_disconnect_allowed(incident)
-
         now = at or utcnow()
+        if new_status is IncidentStatus.DISCONNECTED:
+            self._check_disconnect_allowed(incident, now)
         updated = replace(incident, status=new_status, updated_at=now, note=note or incident.note)
         self._store.add_event(
             Event(
@@ -192,16 +192,12 @@ class IncidentService:
             )
         )
 
-    def _check_disconnect_allowed(self, incident: Incident) -> None:
+    def _check_disconnect_allowed(self, incident: Incident, now: datetime) -> None:
         if incident.device_mac is None:
             raise TransitionError(_("Vorfall ohne Gerät kann nicht getrennt werden"))
         device = self._store.device(incident.device_mac)
         if device is None:
             raise TransitionError(_("Gerät nicht im Inventar – Trennen nicht möglich"))
-        if not device.can_disconnect:
-            raise TransitionError(
-                _(
-                    "{label} ist geschützt (Schutzliste oder Firmengerät) und wird nie getrennt",
-                    label=device.label,
-                )
-            )
+        refusal = disconnect_refusal(self._store, device, now)
+        if refusal:
+            raise TransitionError(refusal)
