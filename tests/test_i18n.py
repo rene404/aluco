@@ -32,6 +32,7 @@ TRANSLATED_MODULES = (
     "agent.py",
     "notify.py",
     "ai.py",
+    "policy.py",
 )
 _TEMPLATE_CALL = re.compile(r"""\b(?:_|ngettext)\(\s*(["'])(.*?)\1(?:\s*,\s*(["'])(.*?)\3)?""")
 

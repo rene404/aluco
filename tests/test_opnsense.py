@@ -19,7 +19,7 @@ from aluco.adapters.opnsense import OPNsense, OPNsenseClient, normalize_pin
 from aluco.config import ConfigError, firewall_settings_from_env
 from aluco.engine import Engine
 from aluco.incidents import TransitionError
-from aluco.model import Device, DeviceSighting, IncidentStatus, TrustLevel
+from aluco.model import Device, DeviceSighting, IncidentStatus, TrustLevel, utcnow
 from aluco.quarantine import QuarantineError, disconnect, release, resync
 from aluco.store import Store
 from aluco.web import WebConfig, create_app
@@ -298,11 +298,13 @@ class FakeBlocker:
 
 
 def _incident_for(store: Store, mac: str = MAC_A, **device: Any) -> int:
+    """Eingestuftes, gerade gesehenes Gerät mit Vorfall – nur ein solches ist trennbar."""
     Engine(store).process(
         sightings=[DeviceSighting(mac=mac, at=T0, ip=device.pop("ip", IP_A))], now=T0
     )
     d = store.device(mac)
     assert d is not None
+    device = {"trust": TrustLevel.KNOWN, "last_seen": utcnow(), **device}
     store.save_device(Device(**{**{f: getattr(d, f) for f in d.__slots__}, **device}))
     return next(i.id for i in store.incidents() if i.device_mac == mac) or 0
 
@@ -381,11 +383,11 @@ def test_firewall_settings() -> None:
     assert "geheim-123" not in repr(fw)
 
 
-def _web(tmp_path: Path, blocker: Any) -> tuple[TestClient, int]:
+def _web(tmp_path: Path, blocker: Any, **device: Any) -> tuple[TestClient, int]:
     tmp_path.mkdir(parents=True, exist_ok=True)
     path = tmp_path / "a.db"
     s = Store(path)
-    iid = _incident_for(s)
+    iid = _incident_for(s, **device)
     s.close()
     client = TestClient(
         create_app(WebConfig(db_path=path, password="x" * 12), blocker=blocker),
@@ -423,6 +425,18 @@ def test_dashboard_disconnect_requires_firewall_and_confirmation(tmp_path: Path)
     assert "Getrennt – kein Internet" in client.get("/devices").text
     r = client.post(f"/devices/{MAC_A}/release", headers={"Origin": "http://testserver"})
     assert r.status_code == 303 and blocker.ips == set()
+
+
+def test_dashboard_refuses_to_disconnect_unclassified_device(tmp_path: Path) -> None:
+    blocker = FakeBlocker()
+    client, iid = _web(tmp_path, blocker, trust=TrustLevel.UNKNOWN)
+    page = client.get("/incidents").text
+    assert "Noch nicht eingestuft" in page and "hx-confirm" not in page
+    r = client.post(
+        f"/incidents/{iid}/status", data={"status": "disconnected", "confirm": "ja"}, headers=H
+    )
+    assert r.status_code == 409 and "noch nicht eingestuft" in r.text
+    assert blocker.ips == set()
 
 
 def test_dashboard_reports_firewall_errors(tmp_path: Path) -> None:

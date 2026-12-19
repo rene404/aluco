@@ -1,10 +1,14 @@
 from __future__ import annotations
 
+from datetime import datetime, timedelta
+from typing import Any
+
 import pytest
 
-from aluco.model import Device, TrustLevel
-from aluco.policy import Action, allows
-from tests.conftest import MAC_A, T0
+from aluco.model import STALE_AFTER, Device, TrustLevel
+from aluco.policy import Action, allows, disconnect_refusal
+from aluco.store import Store
+from tests.conftest import IP_A, IP_B, MAC_A, MAC_B, T0
 
 RELEASED = {TrustLevel.KNOWN, TrustLevel.IOT, TrustLevel.GUEST}
 
@@ -24,3 +28,67 @@ def test_every_action_has_a_rule() -> None:
     device = Device(mac=MAC_A, first_seen=T0, last_seen=T0, trust=TrustLevel.KNOWN)
     for action in Action:
         allows(device, action)  # KeyError, falls eine Aktion ohne Zeile bleibt
+
+
+# --- Trennen --------------------------------------------------------------------------
+
+
+def _device(store: Store, mac: str = MAC_A, ip: str | None = IP_A, **fields: Any) -> Device:
+    values: dict[str, Any] = {"trust": TrustLevel.KNOWN, "online": True, **fields}
+    return store.save_device(Device(mac=mac, first_seen=T0, last_seen=T0, ip=ip, **values))
+
+
+def test_disconnect_allowed_for_classified_device_with_confirmed_address(store: Store) -> None:
+    assert disconnect_refusal(store, _device(store), T0) is None
+
+
+@pytest.mark.parametrize("trust", [TrustLevel.UNKNOWN, TrustLevel.COMPANY], ids=str)
+def test_disconnect_refused_without_release(store: Store, trust: TrustLevel) -> None:
+    assert disconnect_refusal(store, _device(store, trust=trust), T0)
+
+
+def test_disconnect_refused_for_protected_device(store: Store) -> None:
+    refusal = disconnect_refusal(store, _device(store, protected=True), T0)
+    assert refusal is not None and "geschützt" in refusal
+
+
+@pytest.mark.parametrize(
+    ("fields", "now"),
+    [
+        ({"online": False}, T0),
+        ({}, T0 + STALE_AFTER + timedelta(minutes=1)),
+    ],
+    ids=["offline", "lange-nicht-gesehen"],
+)
+def test_disconnect_refused_when_address_is_not_confirmed(
+    store: Store, fields: dict[str, Any], now: datetime
+) -> None:
+    refusal = disconnect_refusal(store, _device(store, **fields), now)
+    assert refusal is not None and "nicht bestätigt" in refusal
+
+
+def test_disconnect_refused_when_another_device_holds_the_address(store: Store) -> None:
+    device = _device(store)
+    store.save_device(
+        Device(mac=MAC_B, first_seen=T0, last_seen=T0 + timedelta(minutes=1), ip=IP_A)
+    )
+    refusal = disconnect_refusal(store, device, T0 + timedelta(minutes=1))
+    assert refusal is not None and "nicht bestätigt" in refusal
+
+
+@pytest.mark.parametrize(
+    "guarded", [{"trust": TrustLevel.COMPANY}, {"protected": True}], ids=["firma", "schutzliste"]
+)
+def test_disconnect_refused_for_namesake_of_guarded_device(
+    store: Store, guarded: dict[str, Any]
+) -> None:
+    """Gleicher Hostname wie ein geschütztes Gerät: womöglich derselbe Rechner."""
+    _device(store, mac=MAC_B, ip=IP_B, hostname="Work-Laptop", **guarded)
+    refusal = disconnect_refusal(store, _device(store, hostname="work-laptop"), T0)
+    assert refusal is not None and "denselben Hostnamen" in refusal
+    assert store.device(MAC_A).trust is TrustLevel.KNOWN  # type: ignore[union-attr]
+
+
+def test_same_hostname_of_ordinary_device_does_not_refuse(store: Store) -> None:
+    _device(store, mac=MAC_B, ip=IP_B, hostname="tv")
+    assert disconnect_refusal(store, _device(store, hostname="tv"), T0) is None

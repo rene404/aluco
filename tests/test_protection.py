@@ -264,7 +264,6 @@ def test_t02_second_adapter_domains_never_reach_push(store: Store, reuse_ip: boo
 
 
 @both_addresses
-@violates("bugfix/disconnect-guard")
 def test_t02_second_adapter_cannot_be_disconnected(store: Store, reuse_ip: bool) -> None:
     """Bei gleicher IP träfe die Sperre die Adresse des Firmengeräts."""
     at, _ = _second_adapter(store, reuse_ip)

@@ -84,10 +84,12 @@ def test_disconnect_refused_for_protected_or_company_devices(
 
 
 def test_disconnect_allowed_for_normal_device(store: Store, service: IncidentService) -> None:
-    store.save_device(Device(mac=MAC_A, first_seen=T0, last_seen=T0))
+    store.save_device(Device(mac=MAC_A, first_seen=T0, last_seen=T0, trust=TrustLevel.GUEST))
     inc = service.ingest(finding(), at=T0)
     assert inc.id is not None
-    done = service.transition(inc.id, IncidentStatus.DISCONNECTED, note="unbekannt, getrennt")
+    done = service.transition(
+        inc.id, IncidentStatus.DISCONNECTED, note="unbekannt, getrennt", at=T0
+    )
     assert done.status is IncidentStatus.DISCONNECTED
     assert done.note == "unbekannt, getrennt"
 

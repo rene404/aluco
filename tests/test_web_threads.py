@@ -11,12 +11,13 @@ import httpx
 import pytest
 
 from aluco.ai import Judgement
+from aluco.devices import set_trust
 from aluco.engine import Engine
-from aluco.model import DeviceSighting
+from aluco.model import DeviceSighting, TrustLevel, utcnow
 from aluco.quarantine import disconnect
 from aluco.store import Store
 from aluco.web import WebConfig, create_app
-from tests.conftest import IP_A, MAC_A, T0
+from tests.conftest import IP_A, MAC_A
 
 pytestmark = pytest.mark.anyio
 ORIGIN = {"Origin": "http://testserver"}
@@ -52,7 +53,9 @@ class SlowBlocker:
 def _db(tmp_path: Path) -> tuple[Path, int]:
     path = tmp_path / "t.db"
     s = Store(path)
-    Engine(s).process(sightings=[DeviceSighting(mac=MAC_A, at=T0, ip=IP_A)], now=T0)
+    now = utcnow()  # trennbar ist nur ein eingestuftes, gerade gesehenes Gerät
+    Engine(s).process(sightings=[DeviceSighting(mac=MAC_A, at=now, ip=IP_A)], now=now)
+    set_trust(s, MAC_A, TrustLevel.KNOWN)
     incident_id = s.incidents()[0].id or 0
     s.close()
     return path, incident_id

@@ -1,7 +1,8 @@
 """Trennen und Freigeben über die Firewall – immer von Hand, mit Schutzliste.
 
 Grundsätze (docs/architecture.md): Trennen nur auf Knopfdruck mit Bestätigung; Geräte auf
-der Schutzliste und Firmengeräte werden nie getrennt; Firewall bleibt Quelle der Wahrheit.
+der Schutzliste, Firmengeräte und nicht eingestufte Geräte werden nie getrennt
+(``policy.disconnect_refusal``); Firewall bleibt Quelle der Wahrheit.
 """
 
 from __future__ import annotations
@@ -14,6 +15,7 @@ from typing import Any, Protocol
 from aluco.i18n import _
 from aluco.incidents import ALLOWED_TRANSITIONS, IncidentService, TransitionError
 from aluco.model import Event, EventKind, IncidentStatus, utcnow
+from aluco.policy import disconnect_refusal
 
 
 class Blocker(Protocol):
@@ -39,8 +41,9 @@ def disconnect(
     device = store.device(incident.device_mac) if incident.device_mac else None
     if device is None:
         raise TransitionError(_("Gerät nicht im Inventar – Trennen nicht möglich"))
-    if not device.can_disconnect:
-        raise TransitionError(f"{device.label} ist geschützt (Schutzliste oder Firmengerät)")
+    refusal = disconnect_refusal(store, device, now)
+    if refusal:
+        raise TransitionError(refusal)
     if not device.ip:
         raise QuarantineError(f"{device.label} hat keine bekannte IP-Adresse")
     blocker.block(device.ip)  # wirft AdapterError → nichts wird als getrennt markiert

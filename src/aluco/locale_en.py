@@ -463,6 +463,20 @@ EN: dict[str, str] = {
     "{label} ist geschützt (Schutzliste oder Firmengerät) und wird nie getrennt": (
         "{label} is protected (protected list or company device) and is never disconnected"
     ),
+    "{label} ist noch nicht eingestuft – erst einstufen, dann trennen": (
+        "{label} has not been classified yet – classify it first, then disconnect"
+    ),
+    "{label} trägt denselben Hostnamen wie das geschützte Gerät {other} – wird nicht getrennt": (
+        "{label} has the same hostname as the protected device {other} – it is not disconnected"
+    ),
+    "Die Adresse von {label} ist nicht bestätigt (offline oder länger nicht "
+    "gesehen) – eine Sperre träfe womöglich ein anderes Gerät": (
+        "The address of {label} is not confirmed (offline or not seen for a while) – "
+        "a block might hit another device"
+    ),
+    "Noch nicht eingestuft – erst einstufen, dann trennen": (
+        "Not classified yet – classify it first, then disconnect"
+    ),
     "{old} → {new} ist nicht erlaubt": "{old} → {new} is not allowed",
     # --- KI-Kontext: zeitlicher Abstand (Teil 3) ----------------------------------------
     "gleichzeitig": "at the same time",
