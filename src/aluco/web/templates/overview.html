@@ -14,6 +14,14 @@
   {% if open_count %}<a class="btn btn-primary" href="/incidents">{{ _("Vorfälle prüfen") }}</a>{% endif %}
 </section>
 
+{% set unclassified = devices.values() | selectattr("trust.value", "equalto", "unknown") | list %}
+{% if unclassified %}
+<section class="card notice" aria-label="{{ _('Geräte einstufen') }}">
+  <p>{{ ngettext("{n} Gerät ist noch nicht eingestuft. Aluco speichert und wertet für dieses Gerät nichts aus, bis du es einstufst.", "{n} Geräte sind noch nicht eingestuft. Aluco speichert und wertet für diese Geräte nichts aus, bis du sie einstufst.", unclassified | length) }}</p>
+  <a class="btn" href="/devices?trust=unknown">{{ _("Geräte einstufen") }}</a>
+</section>
+{% endif %}
+
 <section class="kpis" aria-label="{{ _('Kennzahlen') }}">
   <a class="card kpi" href="/devices">
     <span class="kpi-label">{{ _("Geräte online") }}</span>
