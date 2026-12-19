@@ -42,3 +42,7 @@ Then `docker compose up -d aluco aluco-web`. In the dashboard, **Disconnect** be
 - **Duplicate entries:** When an IP is added again, OPNsense may store it twice in the configuration, but removes only one entry when deleting. Aluco therefore only adds an IP that is not blocked yet, and when releasing it keeps deleting until the IP is also gone from the saved configuration – otherwise the device would be blocked again after the next firewall reload.
 - **TLS:** Aluco aborts before sending credentials if the certificate does not match the fingerprint.
 - The API key is used by the runner (ARP) and the dashboard (disconnect/release) – with the privileges above it can only set entries in alias tables, read aliases and read the ARP table; it cannot create rules or aliases. OPNsense does not allow restricting it to the one alias: the privilege applies to the entries of all alias tables.
+
+## What the tests cover
+
+The automated tests run against a simulated firewall alias, not against OPNsense, and send no packets. They check which addresses Aluco adds to or removes from the alias and when it refuses. Whether OPNsense cuts existing connections of a blocked address immediately, and how a block behaves across a firewall reload, has not been observed in these tests. Check it once with a real device behind your firewall before relying on it.
