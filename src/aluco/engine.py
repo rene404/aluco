@@ -118,6 +118,8 @@ class Engine:
             )
         else:
             device = known.seen(s.at, ip=s.ip, hostname=s.hostname)
+            if known.ip and device.ip != known.ip:
+                self._store.note_former_ip(known.mac, known.ip, s.at)
             if s.vendor and not device.vendor:
                 device = replace(device, vendor=s.vendor)
             online = s.online
@@ -140,7 +142,7 @@ class Engine:
                         )
                     )
         if device.ip:
-            self._store.release_ip(device.ip, device.mac)
+            self._store.release_ip(device.ip, device.mac, s.at)
         self._store.save_device(device)
 
     def _agent_reported_recently(self, mac: str, now: datetime) -> bool:

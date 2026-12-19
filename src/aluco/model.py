@@ -109,6 +109,24 @@ RULE_HOLDS_BEHAVIOUR: dict[str, bool] = {
 BEHAVIOUR_RULES = frozenset(r for r, holds in RULE_HOLDS_BEHAVIOUR.items() if holds)
 
 
+class BlockOrigin(StrEnum):
+    """Woher der Eintrag einer Sperre im Firewall-Alias stammt.
+
+    Nur einen Eintrag, den Aluco nachweislich selbst gesetzt hat, darf Aluco auch von selbst
+    wieder entfernen.
+    """
+
+    ALUCO = "aluco"  # die Adresse stand vor dem Trennen nicht im Alias
+    PREEXISTING = "preexisting"  # stand schon dort, z. B. von Hand eingetragen
+    LEGACY = "legacy"  # Sperre aus der Zeit vor Schema v13, Herkunft ungeklärt
+
+
+class BlockState(StrEnum):
+    ACTIVE = "active"
+    CONFLICT = "conflict"  # ein anderes Gerät hält die Adresse, Auflösung nur von Hand
+    RELEASE_FAILED = "release_failed"  # Entfernen aus dem Alias ist gescheitert
+
+
 class NotifyState(StrEnum):
     """Push-Meldung eines Vorfalls (#110): offen, zugestellt oder bewusst übersprungen."""
 

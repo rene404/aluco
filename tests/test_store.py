@@ -5,9 +5,20 @@ from pathlib import Path
 
 import pytest
 
-from aluco.model import Device, Incident, IncidentStatus, NotifyState, Severity, TrustLevel
+from aluco.engine import Engine
+from aluco.model import (
+    BlockOrigin,
+    BlockState,
+    Device,
+    DeviceSighting,
+    Incident,
+    IncidentStatus,
+    NotifyState,
+    Severity,
+    TrustLevel,
+)
 from aluco.store import Store
-from tests.conftest import IP_A, IP_B, MAC_A, MAC_B, T0, undo_since_v10
+from tests.conftest import IP_A, IP_B, MAC_A, MAC_B, T0, UNDO_V13, undo_since_v10
 
 
 def test_device_roundtrip_and_update(store: Store) -> None:
@@ -156,3 +167,57 @@ def test_domain_stats_respect_both_bounds_in_utc_days(store: Store) -> None:
     start = datetime(2026, 12, 10, tzinfo=berlin)
     got = set(_domain_counts(store, start, start + timedelta(days=1)))
     assert got == {"d09.example", "d10.example"}  # Rand vorne, aber nie der 12.
+
+
+# --- Schema v13: Herkunft der Sperre, zuletzt gehaltene Adresse ------------------------
+
+
+def test_migration_v13_keeps_data_and_marks_existing_blocks_as_legacy(tmp_path: Path) -> None:
+    """Synthetische Datenbank v12 → v13: nur neue Spalten, bestehende Zeilen unverändert."""
+    path = tmp_path / "old.db"
+    s = Store(path)
+    s.save_device(Device(mac=MAC_A, first_seen=T0, last_seen=T0, ip=IP_A, name="TV"))
+    s.record_domain(MAC_A, "example.com", T0)
+    s.save_block(MAC_A, IP_A, T0, None)
+    for statement in UNDO_V13:
+        s._db.execute(statement)
+    s._db.execute("PRAGMA user_version = 12")
+    before = "\n".join(s._db.iterdump())
+    s.close()
+
+    s = Store(path)
+    block = s.block(MAC_A)
+    assert block is not None and block["ip"] == IP_A and block["blocked_at"] == T0
+    assert block["origin"] is BlockOrigin.LEGACY and block["state"] is BlockState.ACTIVE
+    device = s.device(MAC_A)
+    assert device is not None and device.ip == IP_A and device.name == "TV"
+    assert s.device_domains(MAC_A) == ["example.com"] and s.former_holders(IP_A) == []
+    for statement in UNDO_V13:  # Rückbau liefert wieder genau den alten Stand
+        s._db.execute(statement)
+    s._db.execute("PRAGMA user_version = 12")
+    assert "\n".join(s._db.iterdump()) == before
+    s.close()
+
+
+def test_block_origin_is_set_once(store: Store) -> None:
+    store.save_device(Device(mac=MAC_A, first_seen=T0, last_seen=T0, ip=IP_A))
+    store.save_block(MAC_A, IP_A, T0, None, BlockOrigin.ALUCO)
+    store.save_block(MAC_A, IP_B, T0, None)  # Adresse nachgeführt: Herkunft bleibt
+    block = store.block(MAC_A)
+    assert block is not None and block["ip"] == IP_B and block["origin"] is BlockOrigin.ALUCO
+
+
+def test_given_up_address_is_remembered(store: Store) -> None:
+    engine = Engine(store)
+    engine.process([DeviceSighting(mac=MAC_A, at=T0, ip=IP_A)], now=T0)
+    assert store.former_holders(IP_A) == []
+    # Ein anderes Gerät übernimmt die Adresse.
+    later = T0 + timedelta(minutes=5)
+    engine.process([DeviceSighting(mac=MAC_B, at=later, ip=IP_A)], now=later)
+    assert [d.mac for d in store.former_holders(IP_A)] == [MAC_A]
+    # Das Gerät wechselt selbst die Adresse.
+    engine.process([DeviceSighting(mac=MAC_B, at=later, ip=IP_B)], now=later)
+    assert {d.mac for d in store.former_holders(IP_A)} == {MAC_A, MAC_B}
+    # Wer die Adresse wieder hält, ist kein früherer Inhaber mehr.
+    engine.process([DeviceSighting(mac=MAC_A, at=later, ip=IP_A)], now=later)
+    assert [d.mac for d in store.former_holders(IP_A)] == [MAC_B]

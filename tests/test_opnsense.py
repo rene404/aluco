@@ -19,7 +19,14 @@ from aluco.adapters.opnsense import OPNsense, OPNsenseClient, normalize_pin
 from aluco.config import ConfigError, firewall_settings_from_env
 from aluco.engine import Engine
 from aluco.incidents import TransitionError
-from aluco.model import Device, DeviceSighting, IncidentStatus, TrustLevel, utcnow
+from aluco.model import (
+    BlockOrigin,
+    Device,
+    DeviceSighting,
+    IncidentStatus,
+    TrustLevel,
+    utcnow,
+)
 from aluco.quarantine import QuarantineError, disconnect, release, resync
 from aluco.store import Store
 from aluco.web import WebConfig, create_app
@@ -315,11 +322,20 @@ def test_disconnect_and_release(store: Store) -> None:
     updated = disconnect(store, blocker, iid, note="unbekannt")
     assert updated.status is IncidentStatus.DISCONNECTED and blocker.ips == {IP_A}
     assert store.block(MAC_A)["ip"] == IP_A  # type: ignore[index]
+    assert store.block(MAC_A)["origin"] is BlockOrigin.ALUCO  # type: ignore[index]
     assert "über die Firewall getrennt" in store.events(limit=1)[0].title
     release(store, blocker, MAC_A)
     assert blocker.ips == set() and store.block(MAC_A) is None
     with pytest.raises(QuarantineError):
         release(store, blocker, MAC_A)
+
+
+def test_disconnect_records_entry_that_was_already_in_the_alias(store: Store) -> None:
+    """Stand die Adresse schon im Alias, hat Aluco sie nicht gesetzt."""
+    blocker = FakeBlocker()
+    blocker.ips.add(IP_A)
+    disconnect(store, blocker, _incident_for(store))
+    assert store.block(MAC_A)["origin"] is BlockOrigin.PREEXISTING  # type: ignore[index]
 
 
 @pytest.mark.parametrize(

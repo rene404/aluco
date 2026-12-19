@@ -109,3 +109,22 @@ def test_disconnect_refused_for_namesake_of_guarded_device(
 def test_same_hostname_of_ordinary_device_does_not_refuse(store: Store) -> None:
     _device(store, mac=MAC_B, ip=IP_B, hostname="tv")
     assert disconnect_refusal(store, _device(store, hostname="tv"), T0) is None
+
+
+@pytest.mark.parametrize(
+    "guarded", [{"trust": TrustLevel.COMPANY}, {"protected": True}], ids=["firma", "schutzliste"]
+)
+def test_disconnect_refused_on_last_address_of_guarded_device(
+    store: Store, guarded: dict[str, Any]
+) -> None:
+    """Die Sperre gilt der Adresse: Kehrt das geschützte Gerät zurück, träfe sie es."""
+    _device(store, mac=MAC_B, ip=IP_A, **guarded)
+    store.release_ip(IP_A, MAC_A, T0)  # MAC_A übernimmt die Adresse
+    refusal = disconnect_refusal(store, _device(store), T0)
+    assert refusal is not None and "gehörte zuletzt" in refusal
+
+
+def test_last_address_of_ordinary_device_does_not_refuse(store: Store) -> None:
+    _device(store, mac=MAC_B, ip=IP_A)
+    store.release_ip(IP_A, MAC_A, T0)
+    assert disconnect_refusal(store, _device(store), T0) is None
