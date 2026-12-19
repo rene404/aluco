@@ -20,6 +20,7 @@ from aluco.model import (
     is_local_name,
     utcnow,
 )
+from aluco.policy import Action, allows
 from aluco.rules import (
     DeviceRule,
     DnsContext,
@@ -69,8 +70,9 @@ class Engine:
     ) -> RunResult:
         """Geräte zuerst, damit DNS-Anfragen neuer Geräte schon zugeordnet werden können.
 
-        ``learn_only``: Inventar und Domains übernehmen, aber keine Regeln auswerten –
-        für den ersten Lauf, sonst wäre jedes vorhandene Gerät ein "neues Gerät".
+        ``learn_only``: Inventar übernehmen, aber keine Regeln auswerten – für den ersten
+        Lauf, sonst wäre jedes vorhandene Gerät ein "neues Gerät". Domains speichert auch
+        dieser Lauf nur für freigegebene Geräte (``policy.allows``).
         """
         now = now or utcnow()
         result = RunResult()
@@ -160,8 +162,9 @@ class Engine:
             result.queries_unmatched += 1
             self._store.count_query("", None, q.at, q.blocked)  # nur Gesamtzahl, ohne Domain
             return
-        if device.is_company:
-            return  # Firmengeräte: nur passiv – weder Auswertung noch Statistik
+        if not allows(device, Action.DNS_CAPTURE):
+            # Nicht eingestuft oder Firmengerät: nur passiv – weder Auswertung noch Statistik.
+            return
         if is_local_name(q.domain):
             # Reverse-DNS/mDNS/Router-Namen: nur zählen, nie als Domain auswerten.
             self._store.count_query(device.mac, None, q.at, q.blocked)

@@ -131,6 +131,7 @@ def test_rule_creates_incident_with_blocked_flag(store: Store, tmp_path: Path) -
     intel.refresh(T0)
     engine = Engine(store, dns_rules=[*default_dns_rules(), KnownBadDomainRule(intel)])
     engine.process(sightings=[DeviceSighting(mac=MAC_A, at=T0, ip=IP_A)], now=T0, learn_only=True)
+    set_trust(store, MAC_A, TrustLevel.KNOWN)
     result = engine.process(
         queries=[
             DnsQuery(client_ip=IP_A, domain="login.phish.example", at=T0, blocked=True),

@@ -195,7 +195,6 @@ def _no_device_dns(store: Store, mac: str) -> None:
 # --- T01: unbekanntes Gerät im ersten Lernlauf ----------------------------------------
 
 
-@violates("bugfix/policy-capture")
 def test_t01_first_run_keeps_only_minimal_inventory(store: Store) -> None:
     query = DnsQuery(client_ip=IP_A, domain="start.example", at=T0)
     result = _engine(store).process([_seen(MAC_A, T0, IP_A)], [query], now=T0, learn_only=True)
@@ -206,7 +205,6 @@ def test_t01_first_run_keeps_only_minimal_inventory(store: Store) -> None:
     _no_device_dns(store, MAC_A)
 
 
-@violates("bugfix/policy-capture")
 def test_t01_unknown_device_stays_restricted_after_restart(store: Store) -> None:
     """Zwei Läufe über den Runner: Lernlauf, dann ein Neustart ohne Einstufung."""
     dns = Dns()
@@ -234,7 +232,6 @@ both_addresses = pytest.mark.parametrize("reuse_ip", [False, True], ids=["neue-i
 
 
 @both_addresses
-@violates("bugfix/policy-capture")
 def test_t02_second_adapter_stores_no_dns(store: Store, reuse_ip: bool) -> None:
     _second_adapter(store, reuse_ip)
 
@@ -243,7 +240,6 @@ def test_t02_second_adapter_stores_no_dns(store: Store, reuse_ip: bool) -> None:
 
 
 @both_addresses
-@violates("bugfix/policy-use")
 def test_t02_second_adapter_domains_never_reach_ai(store: Store, reuse_ip: bool) -> None:
     at, _ = _second_adapter(store, reuse_ip)
     assessor = Assessor()
@@ -256,7 +252,6 @@ def test_t02_second_adapter_domains_never_reach_ai(store: Store, reuse_ip: bool)
 
 
 @both_addresses
-@violates("bugfix/policy-use")
 def test_t02_second_adapter_domains_never_reach_push(store: Store, reuse_ip: bool) -> None:
     at, _ = _second_adapter(store, reuse_ip)
     inbox = Inbox()

@@ -6,7 +6,15 @@ from pathlib import Path
 import pytest
 
 from aluco.adapters.base import AdapterError
-from aluco.model import DeviceSighting, DnsQuery, Incident, IncidentStatus, Severity
+from aluco.devices import set_trust
+from aluco.model import (
+    DeviceSighting,
+    DnsQuery,
+    Incident,
+    IncidentStatus,
+    Severity,
+    TrustLevel,
+)
 from aluco.runner import Runner
 from aluco.store import Store
 from tests.conftest import IP_A, IP_B, MAC_A, MAC_B, T0
@@ -93,6 +101,7 @@ def test_dns_cursor_advances_only_on_success(store: Store) -> None:
 def test_failing_device_source_does_not_stop_dns(store: Store) -> None:
     runner, devices, dns, _ = make(store)
     runner.run_once(now=T0)  # Inventar lernen
+    set_trust(store, MAC_A, TrustLevel.KNOWN)
     devices.fail = True
     dns.queries = [DnsQuery(client_ip=IP_A, domain="example.net", at=T0)]
     summary = runner.run_once(now=T0)
