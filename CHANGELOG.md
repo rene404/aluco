@@ -12,6 +12,8 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versio
 
 - **"New domain" learning phase starts with the first stored domain** instead of the first sighting. An IoT device that is classified more than 7 days after it first appeared would otherwise report every domain as new, because nothing was stored before.
 
+- **A block is now tied to its origin** (**database schema v13**, migrated automatically, only new columns). When a device is disconnected, Aluco first reads the firewall alias and records whether the address was already there. Blocks from before the update count as `legacy`: origin unknown. Aluco also remembers the address a device held last, and does not disconnect a device on the last address of a protected or company device. After the update an older Aluco version no longer starts with this database; to go back, restore the backup taken before the update.
+
 ### Changed
 - **Guests (`guest`) are checked against threat lists only.** Aluco no longer stores domains or DNS statistics for a guest, does not evaluate "newly registered domain" for it and sends none of its incidents to the AI. A guest can still be disconnected.
 
