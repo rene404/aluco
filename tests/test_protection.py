@@ -22,6 +22,7 @@ from starlette.testclient import TestClient
 
 from aluco.adapters.base import AdapterError
 from aluco.ai import Assessment, Judgement, assess_incident
+from aluco.config import parse_networks
 from aluco.devices import set_trust
 from aluco.engine import Engine
 from aluco.incidents import IncidentService, TransitionError
@@ -546,3 +547,39 @@ def test_timeline_keeps_entries_without_device_and_new_device_entries(store: Sto
     titles = [e.title for e in store.events(kinds=frozenset({EventKind.INCIDENT}))]
     assert titles.count("Port-Scan") == 1  # der Eintrag ohne Gerät bleibt
     assert any(MAC_A in t or IP_A in t for t in titles)  # "neues Gerät" bleibt sichtbar
+
+
+# --- Ausgeschlossene Netze und Hinweis zum Einstufen -----------------------------------
+
+
+def test_excluded_network_never_reaches_the_engine(store: Store) -> None:
+    """Gilt vom ersten Lauf an und nach jedem Neustart – ohne Einstufung, ohne Einrichtung."""
+    work = "198.51.100.20"
+    dns = Dns()
+    dns.queries = [*_queries(IP_A, T0), *_queries(work, T0)]
+    devices = Devices(_seen(MAC_A, T0, IP_A), _seen(MAC_B, T0, work, HOSTNAME))
+    for at in (T0, T0 + MINUTE):  # Lernlauf, dann Neustart
+        Runner(
+            store,
+            [devices],
+            [dns],
+            engine=_engine(store),
+            exclude_nets=parse_networks("198.51.100.0/24"),
+        ).run_once(now=at)
+    assert store.device(MAC_B) is None and store.device(MAC_A) is not None
+    assert store.device_by_ip(work) is None
+
+
+def test_overview_asks_to_classify_new_devices(store: Store, tmp_path: Path) -> None:
+    path = tmp_path / "a.db"
+    s = Store(path)
+    _engine(s).process([_seen(MAC_A, T0, IP_A), _seen(MAC_B, T0, IP_B)], now=T0, learn_only=True)
+    s.close()
+    client = TestClient(create_app(WebConfig(db_path=path, password="x" * 12)))
+    client.post("/login", data={"password": "x" * 12}, headers={"Origin": "http://testserver"})
+    assert "2 Geräte sind noch nicht eingestuft" in client.get("/").text
+    s = Store(path)
+    for mac in (MAC_A, MAC_B):
+        set_trust(s, mac, TrustLevel.KNOWN)
+    s.close()
+    assert "noch nicht eingestuft" not in client.get("/").text

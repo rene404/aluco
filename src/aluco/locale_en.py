@@ -297,6 +297,15 @@ EN: dict[str, str] = {
         "Not classified yet – Aluco stores no domains and no DNS statistics and evaluates "
         "nothing. Classify the device below."
     ),
+    "Geräte einstufen": "Classify devices",
+    "{n} Gerät ist noch nicht eingestuft. Aluco speichert und wertet für dieses Gerät nichts aus, bis du es einstufst.": (
+        "{n} device has not been classified yet. Aluco stores and evaluates nothing for it "
+        "until you classify it."
+    ),
+    "{n} Geräte sind noch nicht eingestuft. Aluco speichert und wertet für diese Geräte nichts aus, bis du sie einstufst.": (
+        "{n} devices have not been classified yet. Aluco stores and evaluates nothing for "
+        "them until you classify them."
+    ),
     "Neues Gerät im Netzwerk – im Dashboard einstufen": (
         "New device on the network – classify it in the dashboard"
     ),

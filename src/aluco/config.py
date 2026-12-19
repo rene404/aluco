@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ipaddress
 import os
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -18,6 +19,22 @@ DEFAULT_AGENT_UPLOAD_MB = 500
 
 class ConfigError(ValueError):
     pass
+
+
+Network = ipaddress.IPv4Network | ipaddress.IPv6Network
+
+
+def parse_networks(raw: str | None) -> tuple[Network, ...]:
+    """``ALUCO_EXCLUDE_NETS``: Netze in CIDR-Schreibweise, durch Komma getrennt."""
+    nets: list[Network] = []
+    for item in (raw or "").split(","):
+        if not item.strip():
+            continue
+        try:
+            nets.append(ipaddress.ip_network(item.strip(), strict=False))
+        except ValueError as exc:
+            raise ConfigError(f"ALUCO_EXCLUDE_NETS: {item.strip()!r} ist kein Netz") from exc
+    return tuple(nets)
 
 
 @dataclass(frozen=True, slots=True)
@@ -229,6 +246,9 @@ class Config:
     source_alert_minutes: int = 30  # Quelle nicht erreichbar → Push nach so vielen Minuten
     timezone: str = "UTC"
     language: str = "de"  # ALUCO_LANGUAGE: de | en (Wochenbericht, später auch Meldungen)
+    # Netze, aus denen Aluco nichts übernimmt – weder Geräte noch DNS-Anfragen (z. B. ein
+    # Firmen-VLAN). Greift vor jeder Einstufung, auch nach einer abgebrochenen Einrichtung.
+    exclude_nets: tuple[Network, ...] = ()
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> Config:
@@ -281,6 +301,7 @@ class Config:
             source_alert_minutes=integer("ALUCO_SOURCE_ALERT_MINUTES", 30, 5),
             timezone=_timezone(opt("TZ")),
             language=_language(opt("ALUCO_LANGUAGE")),
+            exclude_nets=parse_networks(opt("ALUCO_EXCLUDE_NETS")),
         )
         if cfg.report_hour > 23:
             raise ConfigError("ALUCO_REPORT_HOUR muss zwischen 0 und 23 liegen")
