@@ -305,12 +305,14 @@ _DNS_RELEASED = f"mac IN (SELECT mac FROM devices WHERE trust IN ({_DNS_TRUST_LI
 # zu einem Vorfall ohne Verhaltensbezug ("neues Gerät") und Meldungen zur Firewallsperre.
 _HIDE_BEHAVIOUR_EVENTS = f"""NOT (
     kind IN ('incident', 'incident_status')
+    AND device_mac IS NOT NULL
     AND device_mac IN (SELECT mac FROM devices WHERE trust IN ({_NO_BEHAVIOUR_LIST}))
     AND tag NOT IN ('released', 'block_missing', 'block_protected')
     AND NOT EXISTS (
         SELECT 1 FROM incidents i
         WHERE i.device_mac = events.device_mac
           AND i.rule NOT IN ({_BEHAVIOUR_LIST})
+          AND i.title != ''
           AND instr(events.title, i.title) > 0
     )
 )"""  # noqa: S608

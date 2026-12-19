@@ -32,6 +32,8 @@ from aluco.model import (
     Device,
     DeviceSighting,
     DnsQuery,
+    Event,
+    EventKind,
     Finding,
     Incident,
     Severity,
@@ -545,3 +547,15 @@ def _device(store: Store, mac: str) -> Device:
     device = store.device(mac)
     assert device is not None
     return device
+
+
+def test_timeline_keeps_entries_without_device_and_new_device_entries(store: Store) -> None:
+    """Ausgeblendet wird nur, was Verhalten eines nicht freigegebenen Geräts zeigt."""
+    Engine(store).process([_seen(MAC_A, T0, IP_A)], now=T0)  # nicht eingestuft
+    for mac in (None, MAC_A):
+        store.add_event(
+            Event(id=None, at=T0, kind=EventKind.INCIDENT, title="Port-Scan", device_mac=mac)
+        )
+    titles = [e.title for e in store.events(kinds=frozenset({EventKind.INCIDENT}))]
+    assert titles.count("Port-Scan") == 1  # der Eintrag ohne Gerät bleibt
+    assert any(MAC_A in t or IP_A in t for t in titles)  # "neues Gerät" bleibt sichtbar
