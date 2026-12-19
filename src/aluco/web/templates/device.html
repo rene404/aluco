@@ -113,6 +113,11 @@
       <h2>{{ _("Aktivität") }}</h2>
       <p class="muted">{{ _("Firmengerät – Aluco speichert keine Domains und keine DNS-Statistik, sondern beobachtet nur, ob es online ist.") }}</p>
     </section>
+    {% elif not has_dns_data(d) %}
+    <section class="card">
+      <h2>{{ _("Aktivität") }}</h2>
+      <p class="muted">{% if d.trust.value == "guest" %}{{ _("Gast – Aluco prüft Anfragen nur gegen Bedrohungslisten und speichert keine Domains und keine DNS-Statistik.") }}{% else %}{{ _("Noch nicht eingestuft – Aluco speichert keine Domains und keine DNS-Statistik und wertet nichts aus. Stufe das Gerät unten ein.") }}{% endif %}</p>
+    </section>
     {% else %}
     <section class="card" aria-labelledby="act">
       <div class="card-head">

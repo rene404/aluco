@@ -25,6 +25,7 @@ from aluco.model import (
     Severity,
     TrustLevel,
 )
+from aluco.policy import DNS_TRUST, NO_BEHAVIOUR
 
 SCHEMA_VERSION = 12
 
@@ -292,7 +293,27 @@ def _dt(value: str) -> datetime:
 # Verteidigung in der Tiefe (#112): Verhaltens-Vorfälle von Firmengeräten nie ausliefern,
 # auch wenn beim Umstellen etwas übrig geblieben wäre. Nur feste Regelnamen, keine Eingaben.
 _BEHAVIOUR_LIST = ",".join(f"'{r}'" for r in sorted(BEHAVIOUR_RULES))
-_HIDE_COMPANY_BEHAVIOUR = f"NOT (rule IN ({_BEHAVIOUR_LIST}) AND device_mac IN (SELECT mac FROM devices WHERE trust = 'company'))"  # noqa: E501, S608
+_NO_BEHAVIOUR_LIST = ",".join(f"'{t.value}'" for t in sorted(NO_BEHAVIOUR))
+# Firmengeräte (#112) und nicht eingestufte Geräte: Verhaltens-Vorfälle nie anzeigen.
+_HIDE_COMPANY_BEHAVIOUR = f"NOT (rule IN ({_BEHAVIOUR_LIST}) AND device_mac IN (SELECT mac FROM devices WHERE trust IN ({_NO_BEHAVIOUR_LIST})))"  # noqa: E501, S608
+# Auswertungen über alle Geräte (aktivste Geräte, meistblockierte Domains): nur Daten von
+# Geräten, deren DNS-Daten freigegeben sind – gespeicherte Altdaten anderer bleiben außen vor.
+_DNS_TRUST_LIST = ",".join(f"'{t.value}'" for t in sorted(DNS_TRUST))
+_DNS_RELEASED = f"mac IN (SELECT mac FROM devices WHERE trust IN ({_DNS_TRUST_LIST}))"  # noqa: S608
+# Chronik: Vorfall-Ereignisse nennen z. B. angefragte Domains. Für Firmengeräte und nicht
+# eingestufte Geräte bleibt nur sichtbar, was nachweislich kein Verhalten zeigt: Ereignisse
+# zu einem Vorfall ohne Verhaltensbezug ("neues Gerät") und Meldungen zur Firewallsperre.
+_HIDE_BEHAVIOUR_EVENTS = f"""NOT (
+    kind IN ('incident', 'incident_status')
+    AND device_mac IN (SELECT mac FROM devices WHERE trust IN ({_NO_BEHAVIOUR_LIST}))
+    AND tag NOT IN ('released', 'block_missing', 'block_protected')
+    AND NOT EXISTS (
+        SELECT 1 FROM incidents i
+        WHERE i.device_mac = events.device_mac
+          AND i.rule NOT IN ({_BEHAVIOUR_LIST})
+          AND instr(events.title, i.title) > 0
+    )
+)"""  # noqa: S608
 
 
 class Store:
@@ -457,7 +478,7 @@ class Store:
         """Pro Gerät: Stunde → Anfragen (für Mini-Verläufe)."""
         out: dict[str, dict[datetime, int]] = {}
         rows = self._db.execute(
-            "SELECT mac, hour, total FROM dns_hourly WHERE hour >= ? AND mac != ''",
+            f"SELECT mac, hour, total FROM dns_hourly WHERE hour >= ? AND {_DNS_RELEASED}",  # noqa: S608
             (hour_key(since),),
         ).fetchall()
         for mac, hour, total in rows:
@@ -466,7 +487,7 @@ class Store:
 
     def top_devices(self, since: datetime, limit: int = 5) -> list[tuple[str, int]]:
         rows = self._db.execute(
-            "SELECT mac, sum(total) AS n FROM dns_hourly WHERE hour >= ? AND mac != '' "
+            f"SELECT mac, sum(total) AS n FROM dns_hourly WHERE hour >= ? AND {_DNS_RELEASED} "  # noqa: S608
             "GROUP BY mac ORDER BY n DESC LIMIT ?",
             (hour_key(since), limit),
         ).fetchall()
@@ -474,7 +495,8 @@ class Store:
 
     def top_blocked_domains(self, since: datetime, limit: int = 5) -> list[tuple[str, int]]:
         rows = self._db.execute(
-            "SELECT domain, sum(blocked) AS n FROM domain_daily WHERE day >= ? "
+            "SELECT domain, sum(blocked) AS n FROM domain_daily "  # noqa: S608
+            f"WHERE day >= ? AND {_DNS_RELEASED} "
             "GROUP BY domain HAVING n > 0 ORDER BY n DESC LIMIT ?",
             (day_key(since), limit),
         ).fetchall()
@@ -531,7 +553,7 @@ class Store:
         device_mac: str | None = None,
         since: datetime | None = None,
     ) -> list[Event]:
-        sql = "SELECT * FROM events WHERE 1 = 1"
+        sql = f"SELECT * FROM events WHERE {_HIDE_BEHAVIOUR_EVENTS}"  # noqa: S608
         params: list[str | int] = []
         if kinds:
             sql += f" AND kind IN ({','.join('?' * len(kinds))})"

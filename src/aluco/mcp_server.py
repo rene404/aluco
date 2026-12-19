@@ -3,8 +3,9 @@
 - **Nur lesend:** Die Datenbank wird schreibgeschützt geöffnet; kein Werkzeug ändert etwas.
 - **stdio:** Der Host startet den Server als Prozess, z. B. per SSH auf dem Pi
   (``ssh pi docker exec -i aluco python -m aluco mcp``). Es wird kein Port geöffnet.
-- **Firmengeräte:** Es gibt über sie nur Online-Status und Stammdaten – Aluco speichert
-  zu ihnen weder Domains noch DNS-Statistik.
+- **Firmengeräte, nicht eingestufte Geräte und Gäste:** Es gibt über sie nur Online-Status
+  und Stammdaten – Aluco speichert zu ihnen weder Domains noch DNS-Statistik
+  (``policy.allows``).
 
 Wer den Server mit einem Cloud-Modell nutzt, gibt die abgefragten Daten an dessen
 Anbieter weiter (siehe docs/mcp.md).
@@ -25,7 +26,8 @@ from mcp.types import ToolAnnotations
 
 from aluco import __version__
 from aluco.i18n import _, get_language
-from aluco.model import OPEN_STATUSES, Device, Event, Incident, utcnow
+from aluco.model import OPEN_STATUSES, Device, Event, Incident, TrustLevel, utcnow
+from aluco.policy import Action, allows
 from aluco.store import Store
 from aluco.web import views
 from aluco.web.app import SEVERITY_DE, STATUS_DE, STATUS_FILTERS, TRUST_DE
@@ -37,7 +39,8 @@ Aluco überwacht ein privates Heimnetz: Geräteinventar, DNS-Anfragen pro Gerät
 (z. B. neues Gerät, neue Domain bei IoT-Geräten, bekannte Schad-Domain) und eine Chronik.
 Antworte auf {sprache} und für Laien. Zeiten sind lokale Zeit. DNS-Daten liegen stündlich als
 Anzahl und täglich pro Hauptdomain vor – nicht als einzelne Anfragen mit Uhrzeit.
-Firmengeräte werden nur passiv beobachtet: zu ihnen gibt es keine Domains oder Statistik.
+Firmengeräte, noch nicht eingestufte Geräte und Gäste werden nur passiv beobachtet: zu ihnen
+gibt es keine Domains oder Statistik.
 """
 
 FILTER_ALIASES = {
@@ -50,6 +53,14 @@ FILTER_ALIASES = {
     "alle": "all",
     "all": "all",
 }
+
+
+def _no_dns_hint(d: Device) -> str:
+    if d.is_company:
+        return "Firmengerät: nur passiv beobachtet, keine DNS-Daten gespeichert."
+    if d.trust is TrustLevel.GUEST:
+        return "Gast: nur gegen Bedrohungslisten geprüft, keine DNS-Daten gespeichert."
+    return "Noch nicht eingestuft: nur Inventar, keine DNS-Daten gespeichert."
 
 
 def build_server(db_path: Path, tz_name: str = "UTC") -> MCPServer:
@@ -283,8 +294,9 @@ def build_server(db_path: Path, tz_name: str = "UTC") -> MCPServer:
             d = find_device(s, name_or_mac)
             incidents = [i for i in s.incidents() if i.device_mac == d.mac]
             history = s.events(limit=15, device_mac=d.mac)
-            rows = [] if d.is_company else s.dns_hourly(since=week_ago, mac=d.mac)
-            domains = [] if d.is_company else s.device_domain_stats(d.mac, since=week_ago)
+            dns = allows(d, Action.DNS_CAPTURE)
+            rows = s.dns_hourly(since=week_ago, mac=d.mac) if dns else []
+            domains = s.device_domain_stats(d.mac, since=week_ago) if dns else []
         info: dict[str, Any] = {
             **device_brief(d),
             "hostname": d.hostname,
@@ -301,8 +313,8 @@ def build_server(db_path: Path, tz_name: str = "UTC") -> MCPServer:
             ],
             "verlauf": [{"zeit": local(e.at), "titel": e.title} for e in history],
         }
-        if d.is_company:
-            info["hinweis"] = "Firmengerät: nur passiv beobachtet, keine DNS-Daten gespeichert."
+        if not dns:
+            info["hinweis"] = _no_dns_hint(d)
             return info
         per_day: dict[str, list[int]] = {}
         for h, t, b in rows:
@@ -341,11 +353,8 @@ def build_server(db_path: Path, tz_name: str = "UTC") -> MCPServer:
             raise ToolError("start muss vor end liegen")
         with store() as s:
             d = find_device(s, name_or_mac)
-            if d.is_company:
-                return {
-                    "geraet": d.label,
-                    "hinweis": "Firmengerät: nur passiv beobachtet, keine DNS-Daten gespeichert.",
-                }
+            if not allows(d, Action.DNS_CAPTURE):
+                return {"geraet": d.label, "hinweis": _no_dns_hint(d)}
             rows = [r for r in s.dns_hourly(since=since, mac=d.mac) if r[0] < until]
             domains = s.device_domain_stats(d.mac, since=since, until=until)
             history = [
