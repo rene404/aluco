@@ -2,7 +2,7 @@
 
 Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions follow [SemVer](https://semver.org/).
 
-## [Unreleased]
+## [0.9.0] – 2026-12-19
 
 Protection fixes for devices Aluco has not been told about yet, and for firewall blocks after an address change (see [SECURITY.md](SECURITY.md#known-issues-in-081-and-earlier)). **Database schema v13** (migrated automatically). **After the update, classify your devices** in the dashboard: unclassified devices are listed in the inventory and nothing more.
 
@@ -247,6 +247,7 @@ First version: software for **stage 0** (inventory + DNS log without rebuilding 
 - Dashboard without built-in HTTPS – a reverse proxy with TLS is recommended.
 - NetAlertX scan and continuous operation on the Raspberry Pi not yet tested.
 
+[0.9.0]: https://github.com/rene404/aluco/releases/tag/v0.9.0
 [0.8.1]: https://github.com/rene404/aluco/releases/tag/v0.8.1
 [0.8.0]: https://github.com/rene404/aluco/releases/tag/v0.8.0
 [0.7.0]: https://github.com/rene404/aluco/releases/tag/v0.7.0
