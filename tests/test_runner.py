@@ -201,9 +201,11 @@ class Phone(Inbox):
     def __init__(self) -> None:
         super().__init__()
         self.texts: list[str] = []
+        self.priorities: list[str] = []
 
     def send_text(self, title: str, body: str, priority: str = "2") -> None:
         self.texts.append(title)
+        self.priorities.append(priority)
 
 
 def test_rejected_login_is_pushed_and_shown(store: Store) -> None:
@@ -249,3 +251,17 @@ def test_block_drift_is_pushed_without_device_name(store: Store) -> None:
     runner.run_once(now=T0 + timedelta(minutes=5))
     assert phone.texts == ["Aluco: Abweichung bei einer Gerätesperre"]
     assert "Kinderzimmer" not in phone.texts[0]
+    assert phone.priorities == ["3"]
+
+
+def test_block_on_address_of_company_device_is_pushed_urgently(store: Store) -> None:
+    from aluco.quarantine import disconnect
+    from tests.test_opnsense import FakeBlocker, _incident_for
+
+    blocker = FakeBlocker()
+    disconnect(store, blocker, _incident_for(store))
+    store._db.execute("UPDATE blocks SET origin = 'legacy'")
+    _incident_for(store, mac=MAC_B, trust=TrustLevel.COMPANY)  # übernimmt IP_A
+    phone = Phone()
+    Runner(store, [], [], notifier=phone, blocker=blocker).run_once(now=T0)
+    assert phone.priorities == ["5"] and blocker.ips == {IP_A}

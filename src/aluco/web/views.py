@@ -276,7 +276,7 @@ def event_tone(e: Event) -> str:
     """CSS-Ton für den Punkt in der Chronik."""
     if e.kind is EventKind.INCIDENT and e.severity is not None:
         return f"sev-{e.severity.name.lower()}"
-    if e.kind is EventKind.DEVICE_ONLINE or e.tag in ("resolved", "released"):
+    if e.kind is EventKind.DEVICE_ONLINE or e.tag in ("resolved", "released", "block_released"):
         return "ok"
     if e.tag in (
         "source_down",
@@ -285,6 +285,9 @@ def event_tone(e: Event) -> str:
         "block_missing",
         "block_protected",
     ):
+        return "sev-medium"
+    if e.tag in ("block_conflict", "release_failed"):
+        return "sev-high"
         return "sev-medium"
     if e.kind is EventKind.INVENTORY:
         return "accent"
