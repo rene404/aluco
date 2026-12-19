@@ -23,6 +23,7 @@ from typing import Any, ClassVar, Literal, Protocol
 
 from aluco.i18n import _, get_language
 from aluco.model import Device, Incident, is_local_name, utcnow
+from aluco.policy import Action, allows
 
 log = logging.getLogger(__name__)
 
@@ -373,7 +374,8 @@ def device_history(store: Any, incident: Incident) -> list[PriorIncident]:
 
 
 def may_assess(device: Device | None) -> bool:
-    return device is None or not device.is_company
+    """Vorfälle ohne Gerät ja; sonst nur für Geräte, die für die KI freigegeben sind."""
+    return device is None or allows(device, Action.AI)
 
 
 class ClaudeAssessor:
@@ -658,7 +660,8 @@ def build_assessor(settings: Any) -> Assessor | None:
 def assess_incident(
     store: Any, assessor: Assessor, incident_id: int, now: datetime | None = None
 ) -> Assessment | None:
-    """Vorfall bewerten und speichern. ``None`` bei Firmengeräten.
+    """Vorfall bewerten und speichern. ``None``, wenn das Gerät nicht freigegeben ist
+    (Firmengerät, nicht eingestuft, Gast).
 
     Der (langsame) KI-Aufruf läuft ohne offene Transaktion; nur das Speichern schreibt.
     """

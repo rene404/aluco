@@ -6,13 +6,14 @@ import logging
 import urllib.error
 import urllib.request
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Protocol
 
 from aluco.ai import Assessment
 from aluco.i18n import _
-from aluco.model import Incident, NotifyState, Severity
+from aluco.model import Device, Incident, NotifyState, Severity, TrustLevel
+from aluco.policy import Action, allows
 
 log = logging.getLogger(__name__)
 
@@ -104,6 +105,7 @@ class NtfyNotifier:
 
 class PendingStore(Protocol):
     def pending_notifications(self) -> list[Incident]: ...
+    def device(self, mac: str) -> Device | None: ...
     def assessment(self, incident_id: int) -> Assessment | None: ...
     def set_notify(
         self, incident_id: int, state: NotifyState, at: datetime | None = None
@@ -115,6 +117,16 @@ class Delivery:
     sent: int = 0
     failed: int = 0
     skipped: int = 0
+
+
+def _without_identity(incident: Incident) -> Incident:
+    """Neues Gerät melden, ohne Hostname, IP oder MAC an den Push-Dienst zu geben."""
+    return replace(
+        incident,
+        title=_("Neues Gerät im Netzwerk – im Dashboard einstufen"),
+        details={},
+        device_mac=None,
+    )
 
 
 def deliver_pending(
@@ -129,6 +141,10 @@ def deliver_pending(
     die Meldung für den nächsten Lauf offen. Übersprungen werden Vorfälle unter der
     Meldeschwelle, inzwischen geschlossene und alle, solange kein Push-Dienst eingerichtet
     ist. Eine vorhandene KI-Einschätzung wird mitgeschickt, ist aber nie Voraussetzung.
+
+    Geprüft wird unmittelbar vor dem Versand, nicht beim Vormerken: Ist das Gerät nicht für
+    Meldungen mit Inhalt freigegeben, geht für ein neues, nicht eingestuftes Gerät eine
+    Meldung ohne Namen und Adresse raus, alles andere wird übersprungen.
     """
     result = Delivery()
     for incident in store.pending_notifications():
@@ -138,8 +154,16 @@ def deliver_pending(
             store.set_notify(incident.id, NotifyState.SKIPPED)
             result.skipped += 1
             continue
+        device = store.device(incident.device_mac) if incident.device_mac else None
+        assessment = store.assessment(incident.id)
+        if device is not None and not allows(device, Action.PUSH_DETAIL):
+            if incident.rule != "new_device" or device.trust is not TrustLevel.UNKNOWN:
+                store.set_notify(incident.id, NotifyState.SKIPPED)
+                result.skipped += 1
+                continue
+            incident, assessment = _without_identity(incident), None
         try:
-            notifier.send(incident, store.assessment(incident.id))
+            notifier.send(incident, assessment)
         except (urllib.error.URLError, TimeoutError, OSError, ValueError) as e:
             result.failed += 1
             log.warning("Meldung für Vorfall %s fehlgeschlagen: %s", incident.id, e)
