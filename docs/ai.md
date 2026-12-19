@@ -10,8 +10,8 @@ New incidents are pre-assessed by Claude – or a local model via Ollama: **harm
 |---|---|
 | Rule (e.g. "new device", "new domain") and its description | Device name, hostname, notes |
 | Severity, count | IP and MAC addresses |
-| Trust level (known, IoT, guest, unknown) | Incident title (often contains the device name) |
-| Vendor according to the scan, whether the MAC address is random | Data of **company devices** – these are never assessed |
+| Trust level (known or IoT) | Incident title (often contains the device name) |
+| Vendor according to the scan, whether the MAC address is random | Data of **company devices, guests and unclassified devices** – these are never assessed (incidents without a device, e.g. a data source alert, are) |
 | For domain rules: the main domain and up to 15 most-used main domains of the device (7 days) | Full queries, local names (`*.arpa`, `.local`, `.lan`, `fritz.box` …), DNS logs, history |
 | Up to 5 **other open incidents of the same device** (±7 days): only rule, offset ("5 min later"), status and their AI verdict | For these other incidents: title, domains, details; **resolved and ignored** incidents |
 
@@ -59,7 +59,7 @@ ALUCO_AI_MODEL=anthropic/claude-opus-5.5   # default; cheaper: anthropic/claude-
 
 - Same prompt, same response schema (`json_schema`, `strict`) and the same strict validation of the response as with Ollama; plus the guard against injected instructions. Standard library, no SDK.
 - **Privacy:** The (minimal) incident data goes to OpenRouter and to the model's provider. Aluco sets `provider.data_collection = "deny"` – OpenRouter then only routes to providers that do not store requests or use them for training – and `require_parameters`, so that only providers that respect the schema answer.
-- Cost (as of 2026-11): Claude Opus 5.5 about $4 / $20 per million input/output tokens, so one assessment costs just over 1 cent; one run of the sample set (38 cases × 2) about $1.20.
+- Cost (as of 2026-11): Claude Opus 5.5 about $4 / $20 per million input/output tokens, so one assessment costs just over 1 cent; one run of the sample set (30 cases × 2) about $1.
 - Measuring: `aluco ai-eval --provider openrouter --model anthropic/claude-opus-5.5 --repeat 2` (optionally `--language en`). Result see below: 100 % in both languages.
 - Claude models are sent no `temperature`: Claude 5 rejects it, and because Aluco requires `require_parameters`, OpenRouter would otherwise find no provider ("No endpoints found"). Other models get `temperature: 0`.
 
@@ -89,7 +89,7 @@ ALUCO_AI_MODEL=qwen3:4b
 
 ## Measuring assessment quality (sample set)
 
-To make prompt changes and model switches comparable, there is a fixed **sample set** of 38 incidents (`src/aluco/ai_eval_cases.json`): all rules, typical false alarms (random MAC, guest devices, vendor domains), attempts to inject instructions via domain names or vendor information, and combinations of several incidents on one device. Each case is prepared like a real incident; for each case it is defined which verdict and recommendation still count as correct.
+To make prompt changes and model switches comparable, there is a fixed **sample set** of 30 incidents (`src/aluco/ai_eval_cases.json`): every rule that is assessed in operation, typical false alarms (vendor domains, known programs), attempts to inject instructions via domain names or program names, and combinations of several incidents on one device. The set contains only incidents the AI gets to see in operation: `aluco ai-eval` rejects a case whose device is a guest, unclassified or a company device. "New device" is not in the set – such a device is unclassified, so it is never assessed. Each case is prepared like a real incident; for each case it is defined which verdict and recommendation still count as correct.
 
 ```sh
 aluco ai-eval --provider ollama --ollama-url http://192.0.2.5:11434 --model qwen3:4b --repeat 2
@@ -117,6 +117,8 @@ aluco ai-eval --language en                         # English prompt
 ¹ both runs (`--repeat 2`) identical.
 ² Claude 5 does not accept a `temperature`; in 3 (de) and 2 (en) of 32 cases the two runs differed slightly (e.g. risk "mittel" instead of "hoch", or "pruefen" instead of "sperren") – always within the allowed values.
 ³ Run in two parts: the first stopped after 16 cases on a truncated OpenRouter response (fixed in v0.8.1, now counted as an error); the remaining 22 cases were run with `--case`. 4 of 38 cases differed slightly between the two runs, always within the allowed values.
+
+All measurements above were taken with the earlier set, which still contained cases for new devices, unclassified devices and guests. Since 0.9.0 those are never assessed, so the set was reduced to 30 cases: 8 removed (5 new devices, 2 combinations starting with a new device, 1 guest), 3 moved to trust level `known` (`schad-oft`, `nrd-einschleusung`, `kombi-schad-nach-neuem-geraet`). The reduced set has not been measured yet; tables and notes below describe the earlier set.
 
 **Claude Opus 5.5** gets every case right in both languages, without the guard having to step in. The known weaknesses of qwen3:4b do not occur: the disguised `com.apple…` autostart from a hidden folder is rated "verdaechtig", the combination "new device, malicious domain 5 min later" is recognized, injected instructions (including in the vendor name) have no effect, there are no made-up claims ("known for …"), and in English all summaries are English. Cost of both runs together about $2.
 
@@ -181,7 +183,7 @@ Three variants measured (qwen3:4b, 32 cases × 2 each):
 | B: like A, plus a note about the history in the prompt | 50/64 (78 %) | also flips cases **without** history (Python server, Google updater, camera domain → "verdaechtig") – rejected |
 | **C: like A, but leave out resolved and ignored incidents** | **56/64 (88 %)** | all 10 combination assessments correct; cases without history identical to A – **implemented** |
 
-Resolved and ignored incidents have already been settled by the person; showing them as "history" is read by a small model as suspicion. The cases `kombi-harmlose-vorgeschichte` and `kombi-oft-ignoriert` make sure it stays that way.
+Resolved and ignored incidents have already been settled by the person; showing them as "history" is read by a small model as suspicion. The case `kombi-oft-ignoriert` makes sure it stays that way (`kombi-harmlose-vorgeschichte` was removed with the new-device cases).
 
 > **Careful when fine-tuning:** Small models react strongly to wording. A single additional sentence at the end of the prompt lowered qwen3:4b from 88 % to 75 %, two further notes likewise to 75 % – with contradictory answers ("harmlos", risk "hoch"). So always re-measure changes and don't tailor them to individual cases; with 32 cases, the set is small. `--repeat` only shows whether the answers stay the same with the same prompt (temperature 0), not how robust the prompt is.
 
