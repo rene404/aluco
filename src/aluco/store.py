@@ -870,9 +870,42 @@ class Store:
 
     def delete_agent(self, mac: str) -> int:
         n = self._db.execute("DELETE FROM agents WHERE device_mac = ?", (mac,)).rowcount
+        self.delete_agent_data(mac)
+        return n
+
+    def delete_agent_data(self, mac: str) -> None:
+        """Was ein Agent berichtet hat – die Anmeldung des Agenten bleibt."""
         self._db.execute("DELETE FROM host_items WHERE device_mac = ?", (mac,))
         self.delete_agent_traffic(mac)
-        return n
+
+    def behaviour_data(self, mac: str) -> tuple[int, int, bool]:
+        """Gespeicherte Verhaltensdaten eines Geräts, auch ausgeblendete.
+
+        ``(Domains, Vorfälle zu Verhaltensregeln, sonstiges)`` – sonstiges heißt
+        DNS-Statistik oder Agentendaten.
+        """
+        domains = self._db.execute(
+            "SELECT COUNT(*) FROM device_domains WHERE mac = ?", (mac,)
+        ).fetchone()[0]
+        placeholders = ",".join("?" * len(BEHAVIOUR_RULES))
+        incidents = self._db.execute(
+            f"SELECT COUNT(*) FROM incidents WHERE device_mac = ? AND rule IN ({placeholders})",  # noqa: S608
+            (mac, *sorted(BEHAVIOUR_RULES)),
+        ).fetchone()[0]
+        other = any(
+            self._db.execute(
+                f"SELECT 1 FROM {table} WHERE {column} = ? LIMIT 1",  # noqa: S608 – feste Namen
+                (mac,),
+            ).fetchone()
+            for table, column in (
+                ("dns_hourly", "mac"),
+                ("domain_daily", "mac"),
+                ("host_items", "device_mac"),
+                ("agent_connections", "device_mac"),
+                ("agent_traffic", "device_mac"),
+            )
+        )
+        return int(domains), int(incidents), other
 
     # --- Laptop-Agent: Datenverkehr (#75) -------------------------------------------
 

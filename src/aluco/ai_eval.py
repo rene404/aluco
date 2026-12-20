@@ -28,6 +28,7 @@ from aluco.ai import (
     PriorIncident,
     build_context,
     guard,
+    may_assess,
 )
 from aluco.model import Device, Incident, IncidentStatus, Severity, TrustLevel, utcnow
 
@@ -124,8 +125,10 @@ def load_cases(path: Path | None = None) -> list[Case]:
                 trust=TrustLevel(dev.get("trust", "unknown")),
                 online=dev.get("online"),
             )
-            if device.is_company:
-                raise CaseError(f"{cid}: Firmengeräte werden nie bewertet")
+            if not may_assess(device):
+                # Gleiche Prüfung wie im Betrieb: nicht eingestufte, Gast- und Firmengeräte
+                # bekommt die KI nie zu sehen – solche Fälle würden nur Kosten verursachen.
+                raise CaseError(f"{cid}: Geräte mit trust={device.trust.value} werden nie bewertet")
         incident = Incident(
             id=None,
             fingerprint=f"eval:{cid}",

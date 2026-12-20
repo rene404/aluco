@@ -24,7 +24,7 @@ These are fixed in `develop` and will ship with 0.9.0. They concern home network
 
 **Until you update:** do not run company devices in the monitored network, or do not configure the firewall connection (`OPNSENSE_*`) so that Aluco cannot disconnect anything. Set `ALUCO_NOTIFY_MINIMAL=true` if push alerts go to a public ntfy server.
 
-**After the update** (database schema v13, migrated automatically): classify your devices in the dashboard. Data that Aluco stored about unclassified devices before the update is hidden, not deleted. Blocks from before the update are never lifted automatically; if another device now holds a blocked address, Aluco reports a conflict and you release it by hand.
+**After the update** (database schema v13, migrated automatically): classify your devices in the dashboard. Data that Aluco stored about unclassified devices before the update is hidden, not deleted; it comes back when you classify the device as known, IoT or guest. To delete it, use "Delete old data" on the device page (from 0.10.0 on) or classify the device as a company device. Blocks from before the update are never lifted automatically; if another device now holds a blocked address, Aluco reports a conflict and you release it by hand.
 
 ## Operating notes
 
