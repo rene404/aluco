@@ -197,6 +197,8 @@ class Engine:
     def _ingest(self, finding: Finding, now: datetime, result: RunResult) -> None:
         before = self._store.incident_by_fingerprint(finding.fingerprint)
         incident = self._incidents.ingest(finding, at=now)
+        if incident is None:
+            return  # Einstufung lässt den Vorfall nicht zu
         result.incidents.append(incident)
         if before is None or before.status is IncidentStatus.RESOLVED:
             result.alerts.append(incident)

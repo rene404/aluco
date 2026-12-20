@@ -443,6 +443,8 @@ def _ingest(
 ) -> None:
     before = store.incident_by_fingerprint(finding.fingerprint)
     incident = service.ingest(finding, at=now)
+    if incident is None:
+        return  # Einstufung lässt den Vorfall nicht zu
     if before is None or before.status is IncidentStatus.RESOLVED:
         result.incidents += 1
         store.add_event(

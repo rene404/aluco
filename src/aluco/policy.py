@@ -12,7 +12,7 @@ from enum import StrEnum
 from typing import Any
 
 from aluco.i18n import _
-from aluco.model import Device, TrustLevel, address_confirmed
+from aluco.model import BEHAVIOUR_RULES, Device, TrustLevel, address_confirmed
 
 
 class Action(StrEnum):
@@ -55,9 +55,30 @@ LIST_RULES = frozenset({"bad_domain"})
 NO_BEHAVIOUR = frozenset(TrustLevel) - _ALLOWED[Action.LIST_CHECK]
 
 
+# Vorfälle aus Berichten des Laptop-Agenten.
+AGENT_RULES = frozenset(r for r in BEHAVIOUR_RULES if r.startswith("agent_"))
+
+
 def allows(device: Device, action: Action) -> bool:
     """Nur ausdrücklich genannte Einstufungen sind freigegeben, jede neue ist es nicht."""
     return device.trust in _ALLOWED[action]
+
+
+def may_record(device: Device | None, rule: str) -> bool:
+    """Darf ein Vorfall dieser Regel für dieses Gerät gespeichert werden?
+
+    Letzte Prüfung vor dem Speichern, unabhängig davon, wer den Befund liefert: Ein Vorfall zu
+    Verhalten nennt Domains oder Programme. Ohne bekanntes Gerät gibt es dafür keine Freigabe.
+    """
+    if rule not in BEHAVIOUR_RULES:
+        return True  # z. B. "Neues Gerät": nur Inventar
+    if device is None:
+        return False
+    if rule in AGENT_RULES:
+        return allows(device, Action.AGENT)
+    if rule in LIST_RULES:
+        return allows(device, Action.LIST_CHECK)
+    return allows(device, Action.DNS_CAPTURE)
 
 
 def disconnect_refusal(store: Any, device: Device, now: datetime) -> str | None:
