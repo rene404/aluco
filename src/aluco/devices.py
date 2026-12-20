@@ -65,16 +65,38 @@ def _apply_trust(store: Store, device: Device, trust: TrustLevel) -> TrustChange
     updated = store.save_device(replace(device, trust=trust))
     domains = incidents = 0
     if trust is TrustLevel.COMPANY:
-        domains = store.delete_device_domains(device.mac)
-        store.delete_device_assessments(device.mac)  # Bewertungen nennen Verhalten
-        incidents = store.delete_incidents(device.mac, BEHAVIOUR_RULES)
-        store.delete_device_stats(device.mac)
+        domains, incidents = _delete_behaviour(store, device.mac)
         store.delete_agent(device.mac)  # auf Firmengeräten läuft nie ein Agent
-        # Vorfall-Ereignisse nennen z. B. angefragte Domains → ebenfalls entfernen.
-        store.delete_device_events(
-            device.mac, frozenset({EventKind.INCIDENT, EventKind.INCIDENT_STATUS})
-        )
     return TrustChange(updated, device.trust, domains, incidents)
+
+
+def _delete_behaviour(store: Store, mac: str) -> tuple[int, int]:
+    """Alles löschen, was Verhalten zeigt. Gibt (Domains, Vorfälle) zurück."""
+    domains = store.delete_device_domains(mac)
+    store.delete_device_assessments(mac)  # Bewertungen nennen Verhalten
+    incidents = store.delete_incidents(mac, BEHAVIOUR_RULES)
+    store.delete_device_stats(mac)
+    store.delete_agent_data(mac)
+    # Vorfall-Ereignisse nennen z. B. angefragte Domains → ebenfalls entfernen.
+    store.delete_device_events(mac, frozenset({EventKind.INCIDENT, EventKind.INCIDENT_STATUS}))
+    return domains, incidents
+
+
+def delete_legacy_data(store: Store, mac: str) -> tuple[int, int]:
+    """Altdaten eines nicht eingestuften Geräts löschen (gespeichert vor 0.9.0).
+
+    Seit 0.9.0 speichert Aluco für nicht eingestufte Geräte kein Verhalten mehr; was davor
+    gesammelt wurde, ist nur ausgeblendet und käme beim Einstufen wieder zum Vorschein.
+    Die Einstufung, die Anmeldung eines Agenten und der Vorfall "Neues Gerät" bleiben.
+    """
+    with store.transaction():
+        device = _get(store, mac)
+        if device.trust is not TrustLevel.UNKNOWN:
+            raise ValueError(
+                _("{label} ist schon eingestuft – Altdaten gibt es nur bei nicht eingestuften "
+                  "Geräten.", label=device.label)
+            )  # fmt: skip
+        return _delete_behaviour(store, device.mac)
 
 
 def update_device(

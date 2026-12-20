@@ -213,3 +213,40 @@ def test_company_behaviour_incidents_are_never_served(store: Store) -> None:
     assert [i.id for i in store.incidents()] == [kept.id]
     assert store.incident_by_id(leaked.id or 0) is None
     assert store.incident_by_id(kept.id or 0) is not None
+
+
+# --- Altdaten nicht eingestufter Geräte (O3) ---------------------------------------------
+
+
+def test_delete_legacy_data_removes_hidden_behaviour(store: Store) -> None:
+    from dataclasses import replace
+
+    from aluco.devices import delete_legacy_data
+
+    _laptop_with_everything(store)
+    device = store.device(MAC_A)
+    assert device is not None
+    store.save_device(replace(device, trust=TrustLevel.UNKNOWN))  # Stand nach dem Update
+    domains, incidents, other = store.behaviour_data(MAC_A)
+    assert (domains, incidents, other) == (1, 8, True)
+
+    assert delete_legacy_data(store, MAC_A) == (1, 8)
+
+    dump = "\n".join(store._db.iterdump())
+    assert [s for s in SECRETS if s in dump] == []
+    assert store.behaviour_data(MAC_A) == (0, 0, False)
+    after = store.device(MAC_A)
+    assert after is not None and after.trust is TrustLevel.UNKNOWN and after.name == "Laptop"
+    assert [i.rule for i in store.incidents()] == ["new_device"]
+    assert store.agent(MAC_A) is not None  # Anmeldung bleibt, nur die Berichte sind weg
+
+
+def test_delete_legacy_data_only_for_unclassified_devices(store: Store) -> None:
+    from aluco.devices import delete_legacy_data
+
+    _laptop_with_everything(store)  # bekanntes Gerät
+    with pytest.raises(ValueError, match="schon eingestuft"):
+        delete_legacy_data(store, MAC_A)
+    assert store.behaviour_data(MAC_A)[0] == 1
+    with pytest.raises(DeviceNotFoundError):
+        delete_legacy_data(store, MAC_B)

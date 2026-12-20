@@ -298,6 +298,20 @@ EN: dict[str, str] = {
         "nothing. Classify the device below."
     ),
     "Geräte einstufen": "Classify devices",
+    "Altdaten löschen": "Delete old data",
+    "Altdaten von {label} endgültig löschen?": "Permanently delete the old data of {label}?",
+    "Altdaten gelöscht: {domains} Domains und {incidents} Vorfälle.": (
+        "Old data deleted: {domains} domains and {incidents} incidents."
+    ),
+    ", DNS-Statistik oder Laptop-Daten": ", DNS statistics or laptop data",
+    "Aus der Zeit vor Version 0.9.0 sind noch Daten gespeichert: {domains} Domains, {incidents} Vorfälle{other}. Sie sind ausgeblendet und erscheinen wieder, wenn du das Gerät als bekannt, IoT oder Gast einstufst. Als Firmengerät eingestuft, werden sie gelöscht.": (
+        "Data from before version 0.9.0 is still stored: {domains} domains, {incidents} "
+        "incidents{other}. It is hidden and reappears if you classify the device as known, IoT "
+        "or guest. Classifying it as a company device deletes it."
+    ),
+    "{label} ist schon eingestuft – Altdaten gibt es nur bei nicht eingestuften Geräten.": (
+        "{label} is already classified – old data exists only for unclassified devices."
+    ),
     "{n} Gerät ist noch nicht eingestuft. Aluco speichert und wertet für dieses Gerät nichts aus, bis du es einstufst.": (
         "{n} device has not been classified yet. Aluco stores and evaluates nothing for it "
         "until you classify it."

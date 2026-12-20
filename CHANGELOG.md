@@ -4,6 +4,9 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versio
 
 ## [Unreleased]
 
+### Added
+- **Delete old data of an unclassified device** on its device page. Data that Aluco stored before 0.9.0 about a device that is not classified is hidden and would come back on classification; the page now shows how much there is and a "Delete old data" button. It deletes the same as classifying the device as a company device – domains, behaviour incidents and their AI assessments, timeline entries, DNS statistics and laptop agent reports – but keeps the trust level, the "new device" incident and a registered laptop agent.
+
 ### Changed
 - **AI sample set reduced to the incidents that are assessed in operation** (30 instead of 38 cases): cases for new devices, unclassified devices and guests removed or moved to trust level `known`. `aluco ai-eval` now rejects a case whose device would never be assessed. Measured with Claude Opus 5.5 via OpenRouter (German, 30 cases × 2): 60/60.
 
