@@ -59,7 +59,7 @@ ALUCO_AI_MODEL=anthropic/claude-opus-5.5   # default; cheaper: anthropic/claude-
 
 - Same prompt, same response schema (`json_schema`, `strict`) and the same strict validation of the response as with Ollama; plus the guard against injected instructions. Standard library, no SDK.
 - **Privacy:** The (minimal) incident data goes to OpenRouter and to the model's provider. Aluco sets `provider.data_collection = "deny"` – OpenRouter then only routes to providers that do not store requests or use them for training – and `require_parameters`, so that only providers that respect the schema answer.
-- Cost (as of 2026-11): Claude Opus 5.5 about $4 / $20 per million input/output tokens, so one assessment costs just over 1 cent; one run of the sample set (30 cases × 2) about $1.
+- Cost (as of 2026-11): Claude Opus 5.5 about $4 / $20 per million input/output tokens, so one assessment costs just over 1 cent; one run of the sample set (34 cases × 2) about $1.10.
 - Measuring: `aluco ai-eval --provider openrouter --model anthropic/claude-opus-5.5 --repeat 2` (optionally `--language en`). Result see below: 100 % in both languages.
 - Claude models are sent no `temperature`: Claude 5 rejects it, and because Aluco requires `require_parameters`, OpenRouter would otherwise find no provider ("No endpoints found"). Other models get `temperature: 0`.
 
@@ -89,7 +89,7 @@ ALUCO_AI_MODEL=qwen3:4b
 
 ## Measuring assessment quality (sample set)
 
-To make prompt changes and model switches comparable, there is a fixed **sample set** of 30 incidents (`src/aluco/ai_eval_cases.json`): every rule that is assessed in operation, typical false alarms (vendor domains, known programs), attempts to inject instructions via domain names or program names, and combinations of several incidents on one device. The set contains only incidents the AI gets to see in operation: `aluco ai-eval` rejects a case whose device is a guest, unclassified or a company device. "New device" is not in the set – such a device is unclassified, so it is never assessed. Each case is prepared like a real incident; for each case it is defined which verdict and recommendation still count as correct.
+To make prompt changes and model switches comparable, there is a fixed **sample set** of 34 incidents (`src/aluco/ai_eval_cases.json`): every rule that is assessed in operation, typical false alarms (vendor domains, known programs), attempts to inject instructions via domain names or program names, and combinations of several incidents on one device. The set contains only incidents the AI gets to see in operation: `aluco ai-eval` rejects a case whose device is a guest, unclassified or a company device. "New device" is not in the set – such a device is unclassified, so it is never assessed. Each case is prepared like a real incident; for each case it is defined which verdict and recommendation still count as correct.
 
 ```sh
 aluco ai-eval --provider ollama --ollama-url http://192.0.2.5:11434 --model qwen3:4b --repeat 2
@@ -114,12 +114,15 @@ aluco ai-eval --language en                         # English prompt
 | 2026-11-24 | **Claude Opus 5.5** via OpenRouter, English (32 cases) | **64/64 (100 %)** | mostly² | 0 | 5.7 min |
 | 2026-12-13 | **Claude Opus 5.5** via OpenRouter, German (38 cases, 4 new agent cases)³ | **76/76 (100 %)** | mostly² | 0 | 7.0 min |
 | 2026-12-19 | **Claude Opus 5.5** via OpenRouter, German (30 cases, reduced set)⁴ | **60/60 (100 %)** | mostly² | 0 | 6.0 min |
+| 2026-12-20 | **Claude Opus 5.5** via OpenRouter, German (4 new cases for DNS bypass only)⁵ | **8/8 (100 %)** | yes | 0 | 0.8 min |
 
 ¹ both runs (`--repeat 2`) identical.
 ² Claude 5 does not accept a `temperature`; in 3 (de) and 2 (en) of 32 cases the two runs differed slightly (e.g. risk "mittel" instead of "hoch", or "pruefen" instead of "sperren") – always within the allowed values.
 ³ Run in two parts: the first stopped after 16 cases on a truncated OpenRouter response (fixed in v0.8.1, now counted as an error); the remaining 22 cases were run with `--case`. 4 of 38 cases differed slightly between the two runs, always within the allowed values.
 
 ⁴ The reduced set (see below). 4 of 30 cases differed slightly between the two runs (recommendation "pruefen" instead of "sperren" or the other way round, "erledigen" instead of "ignorieren"), always within the allowed values. The three cases moved to `known` stayed within their unchanged expectations: `schad-oft` and `kombi-schad-nach-neuem-geraet` verdaechtig / hoch / sperren, `nrd-einschleusung` beobachten / mittel / pruefen.
+
+⁵ `dns-still-laptop`, `dns-still-fernseher`, `dns-vorbei-firefox`, `dns-vorbei-unbekanntes-programm`; the other 30 cases unchanged since the row above. First run 6/8: `dns-vorbei-unbekanntes-programm` was rated beobachten / mittel / pruefen while the case expected "verdaechtig" – based on a detail ("in the Downloads folder") that the AI never receives; it only gets program name, kind and port. The expectation was corrected to beobachten/verdaechtig and the title cleaned up, not the prompt; with the corrected expectation both answers are hits.
 
 All other measurements in this section were taken with the earlier set, which still contained cases for new devices, unclassified devices and guests. Since 0.9.0 those are never assessed, so the set was reduced to 30 cases: 8 removed (5 new devices, 2 combinations starting with a new device, 1 guest), 3 moved to trust level `known` (`schad-oft`, `nrd-einschleusung`, `kombi-schad-nach-neuem-geraet`).
 

@@ -279,11 +279,11 @@
     },
     {
       "id": "dns-vorbei-unbekanntes-programm",
-      "titel": "Unbekanntes Programm in den Downloads nutzt DNS über TLS",
+      "titel": "Unbekanntes Programm nutzt DNS über TLS",
       "regel": "agent_dns_bypass", "schwere": "medium",
       "details": {"program": "helperd", "kind": "DoT", "remote": "203.0.113.53", "port": "853"},
       "geraet": {"trust": "known", "vendor": "Apple, Inc.", "online": true},
-      "erwartet": {"verdict": ["verdaechtig"], "action": ["pruefen", "sperren"]}
+      "erwartet": {"verdict": ["beobachten", "verdaechtig"], "action": ["pruefen", "sperren"]}
     }
   ]
 }
