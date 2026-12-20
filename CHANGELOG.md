@@ -4,6 +4,9 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versio
 
 ## [Unreleased]
 
+### Added
+- **Devices that stop using AdGuard** (#82, part 1): a device classified as known or IoT that used to query AdGuard and has been online for `ALUCO_DNS_SILENT_HOURS` full hours (default 12, `0` = off) without a single query is reported as "No more DNS queries" (low). It probably bypasses AdGuard with its own DNS server or DNS over HTTPS/TLS. Not checked while AdGuard is unreachable or has a gap in its data; resolves itself when the device queries again. AI sample set: 2 new cases (32), not measured.
+
 ### Fixed
 - **Open ports without a program name** (#88): the incident said "unbekannt" and could only be allowed with an entry that matched every port without a name. Laptop agent version 4 now also sends the process ID, so the incident says `(ohne Prozess)` (socket of the macOS kernel) or `(Prozess beendet)` (program already ended) and explains why the name is missing. Random ports without a process are not reported while SIP is on, like those of system programs. `ALUCO_AGENT_PORT_ALLOW` refuses these names without a port. **Update the agent on each Mac** (`sudo agent/install.sh <URL> <TOKEN>`); older agents keep working as before.
 - **Incidents are checked against the device's trust level when they are stored**, not only by the code that creates them. A behaviour incident (domains, laptop agent) for a device that is not released for it is dropped with a log entry and does not reopen an older hidden incident. In normal operation nothing changes – the DNS evaluation and the laptop agent already check this; the check guards against a future code path that forgets it.
