@@ -351,6 +351,66 @@ def test_dynamic_ports_of_system_programs_are_quiet_only_with_sip(laptop: Store)
     assert any("homed" in i.title for i in laptop.incidents())
 
 
+def _nameless(port: str, pid: str | None, proto: str = "17") -> dict[str, str]:
+    """Port, dem osquery keinen Prozess zuordnen konnte (#88)."""
+    row = {"port": port, "protocol": proto, "address": "0.0.0.0"}
+    return row | ({"pid": pid} if pid is not None else {})
+
+
+def test_ports_without_process_are_labelled_by_cause() -> None:
+    from aluco.agent import ports
+
+    found = ports(
+        report(
+            listening_ports=[
+                _nameless("5001", "-1"),
+                _nameless("5002", "0"),
+                _nameless("5003", "4711"),
+                _nameless("5004", None),  # Agent vor Version 4
+            ]
+        )
+    )
+    assert sorted(found) == [
+        "5001/udp (ohne Prozess)",
+        "5002/udp (ohne Prozess)",
+        "5003/udp (Prozess beendet)",
+        "5004/udp unbekannt",
+    ]
+    assert found["5001/udp (ohne Prozess)"]["no_process"] == "true"
+    assert "no_process" not in found["5003/udp (Prozess beendet)"]
+
+
+def test_random_port_without_process_is_quiet_only_with_sip(laptop: Store) -> None:
+    process_report(laptop, MAC_A, REPORT, now=T0)
+    later = T0 + timedelta(days=2)
+    kernel = _nameless("61000", "-1")
+    r = process_report(laptop, MAC_A, _ports(kernel), now=later, settings=NO_LEARN)
+    assert r.incidents == 0  # Kern-Socket auf Zufallsport, SIP an
+
+    gone = _nameless("61001", "4711")
+    fixed = _nameless("700", "-1")
+    r = process_report(laptop, MAC_A, _ports(kernel, gone, fixed), now=later, settings=NO_LEARN)
+    assert r.incidents == 2  # Prozess beendet und fester Port: weiter gemeldet
+    titles = " ".join(i.title for i in laptop.incidents())
+    assert "dynamisch/udp (Prozess beendet)" in titles and "700/udp (ohne Prozess)" in titles
+
+    other = _nameless("62000", "0", proto="6")
+    process_report(
+        laptop, MAC_A, _ports(other, sip=[{"enabled": "0"}]), now=later, settings=NO_LEARN
+    )
+    assert any("dynamisch/tcp (ohne Prozess)" in i.title for i in laptop.incidents())
+
+
+@pytest.mark.parametrize("entry", ["unbekannt", "(ohne Prozess)", " (PROZESS  beendet) "])
+def test_port_allow_list_refuses_placeholders_without_port(entry: str) -> None:
+    from aluco.config import ConfigError
+
+    with pytest.raises(ConfigError, match="mit Port angeben"):
+        agent_settings_from_env({"ALUCO_AGENT_PORT_ALLOW": f"whatsapp,{entry}"})
+    s = agent_settings_from_env({"ALUCO_AGENT_PORT_ALLOW": f"dynamic/udp {entry}"})
+    assert s.port_allow == {"dynamisch/udp " + " ".join(entry.split()).casefold()}
+
+
 def test_port_allow_list_by_program_or_entry(laptop: Store) -> None:
     process_report(laptop, MAC_A, REPORT, now=T0)
     allow = AgentSettings(learn_hours=0, port_allow=frozenset({"WhatsApp", "5353/udp qemu"}))

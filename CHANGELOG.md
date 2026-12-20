@@ -2,6 +2,19 @@
 
 Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions follow [SemVer](https://semver.org/).
 
+## [0.11.0] – 2026-12-20
+
+Detect DNS bypass (#82): devices that stop querying AdGuard, and laptops that resolve names past it. Laptop agent version 4. No database change (schema v13). **Update the agent on each Mac** (`sudo agent/install.sh [--traffic] <URL> <TOKEN>`) – older agents keep working, but without the process ID and, without `--traffic`, without the DNS bypass check.
+
+### Added
+- **Devices that stop using AdGuard** (#82, part 1): a device classified as known or IoT that used to query AdGuard and has been online for `ALUCO_DNS_SILENT_HOURS` full hours (default 12, `0` = off) without a single query is reported as "No more DNS queries" (low). It probably bypasses AdGuard with its own DNS server or DNS over HTTPS/TLS. Not checked while AdGuard is unreachable or has a gap in its data; resolves itself when the device queries again.
+- **Laptops that resolve names past AdGuard** (#82, part 2; needs the agent's connection data, `ALUCO_AGENT_TRAFFIC`): at home, connections to port 853 (DNS over TLS/QUIC), to known public DNS-over-HTTPS resolvers on port 443 (`ALUCO_AGENT_DOH_EXTRA` adds more) or to a public DNS server on port 53 become an incident "Laptop: DNS past AdGuard" (medium), one per program and kind. Not while the laptop is away. The docs describe the firewall rules that prevent the bypass.
+- AI sample set: 4 new cases for DNS bypass (34 in total), measured with Claude Opus 5.5 via OpenRouter: 8/8 after correcting one case whose expectation relied on a detail the AI never receives (see `docs/ai.md`).
+
+### Fixed
+- **Open ports without a program name** (#88): the incident said "unbekannt" and could only be allowed with an entry that matched every port without a name. Laptop agent version 4 now also sends the process ID, so the incident says `(ohne Prozess)` (socket of the macOS kernel) or `(Prozess beendet)` (program already ended) and explains why the name is missing. Random ports without a process are not reported while SIP is on, like those of system programs. `ALUCO_AGENT_PORT_ALLOW` refuses these names without a port. **Update the agent on each Mac** (`sudo agent/install.sh <URL> <TOKEN>`); older agents keep working as before.
+- **Incidents are checked against the device's trust level when they are stored**, not only by the code that creates them. A behaviour incident (domains, laptop agent) for a device that is not released for it is dropped with a log entry and does not reopen an older hidden incident. In normal operation nothing changes – the DNS evaluation and the laptop agent already check this; the check guards against a future code path that forgets it.
+
 ## [0.10.0] – 2026-12-20
 
 Delete old data of unclassified devices; **AdGuard Home v1.0.2** with a security fix. No database change (schema v13).
@@ -262,6 +275,7 @@ First version: software for **stage 0** (inventory + DNS log without rebuilding 
 - Dashboard without built-in HTTPS – a reverse proxy with TLS is recommended.
 - NetAlertX scan and continuous operation on the Raspberry Pi not yet tested.
 
+[0.11.0]: https://github.com/rene404/aluco/releases/tag/v0.11.0
 [0.10.0]: https://github.com/rene404/aluco/releases/tag/v0.10.0
 [0.9.0]: https://github.com/rene404/aluco/releases/tag/v0.9.0
 [0.8.1]: https://github.com/rene404/aluco/releases/tag/v0.8.1

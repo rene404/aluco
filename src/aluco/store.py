@@ -510,6 +510,14 @@ class Store:
         sql += " GROUP BY hour ORDER BY hour"
         return [(_dt(h), t, b) for h, t, b in self._db.execute(sql, params).fetchall()]
 
+    def online_since(self, mac: str) -> datetime | None:
+        """Wann das Gerät zuletzt online ging (Ereignis); ``None``, wenn keines gespeichert ist."""
+        row = self._db.execute(
+            "SELECT max(at) FROM events WHERE device_mac = ? AND kind = ?",
+            (mac, EventKind.DEVICE_ONLINE.value),
+        ).fetchone()
+        return _dt(row[0]) if row and row[0] else None
+
     def dns_hourly_by_device(self, since: datetime) -> dict[str, dict[datetime, int]]:
         """Pro Gerät: Stunde → Anfragen (für Mini-Verläufe)."""
         out: dict[str, dict[datetime, int]] = {}

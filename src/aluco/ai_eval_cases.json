@@ -252,6 +252,38 @@
         {"regel": "agent_port", "minuten": -1440, "status": "ignored", "ki": "beobachten"}
       ],
       "erwartet": {"verdict": ["harmlos", "beobachten"], "action": ["erledigen", "ignorieren", "pruefen"]}
+    },
+    {
+      "id": "dns-still-laptop",
+      "titel": "Laptop fragt seit 12 Stunden nicht mehr über AdGuard an",
+      "regel": "dns_silent", "schwere": "low",
+      "details": {"silent_hours": "12"},
+      "geraet": {"trust": "known", "vendor": "Apple, Inc.", "online": true},
+      "erwartet": {"verdict": ["beobachten", "verdaechtig"], "action": ["pruefen"]}
+    },
+    {
+      "id": "dns-still-fernseher",
+      "titel": "Fernseher fragt seit 12 Stunden nicht mehr über AdGuard an",
+      "regel": "dns_silent", "schwere": "low",
+      "details": {"silent_hours": "12"},
+      "geraet": {"trust": "iot", "vendor": "Samsung Electronics Co.,Ltd", "online": true},
+      "erwartet": {"verdict": ["harmlos", "beobachten", "verdaechtig"], "action": ["pruefen", "erledigen", "ignorieren"]}
+    },
+    {
+      "id": "dns-vorbei-firefox",
+      "titel": "Firefox löst über DNS über HTTPS bei 1.1.1.1 auf",
+      "regel": "agent_dns_bypass", "schwere": "medium",
+      "details": {"program": "firefox", "kind": "DoH", "remote": "1.1.1.1", "port": "443"},
+      "geraet": {"trust": "known", "vendor": "Apple, Inc.", "online": true},
+      "erwartet": {"verdict": ["harmlos", "beobachten", "verdaechtig"], "action": ["pruefen", "erledigen", "ignorieren"]}
+    },
+    {
+      "id": "dns-vorbei-unbekanntes-programm",
+      "titel": "Unbekanntes Programm nutzt DNS über TLS",
+      "regel": "agent_dns_bypass", "schwere": "medium",
+      "details": {"program": "helperd", "kind": "DoT", "remote": "203.0.113.53", "port": "853"},
+      "geraet": {"trust": "known", "vendor": "Apple, Inc.", "online": true},
+      "erwartet": {"verdict": ["beobachten", "verdaechtig"], "action": ["pruefen", "sperren"]}
     }
   ]
 }

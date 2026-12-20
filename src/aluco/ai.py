@@ -60,6 +60,20 @@ RULE_TEXT = {
         "Ein IoT-Gerät (z. B. Fernseher, Steckdose) hat nach abgeschlossener Lernphase eine "
         "Domain angefragt, die es noch nie angefragt hat."
     ),
+    "agent_dns_bypass": (
+        "Auf einem privaten Laptop im Heimnetz hat ein Programm Namen an dem DNS-Filter des "
+        "Heimnetzes vorbei aufgelöst: über DNS über TLS/QUIC (Port 853), DNS über HTTPS zu "
+        "einem bekannten öffentlichen Resolver oder klassisches DNS zu einem öffentlichen "
+        "Server. Häufig ist es eine Browser- oder VPN-Einstellung, es kann aber auch "
+        "Schadsoftware sein, die dem Filter ausweicht."
+    ),
+    "dns_silent": (
+        "Ein Gerät, das bisher regelmäßig über den DNS-Filter des Heimnetzes angefragt hat, ist "
+        "seit mehreren Stunden online, ohne eine einzige Anfrage. Es nutzt vermutlich einen "
+        "anderen DNS-Server oder DNS über HTTPS/TLS und umgeht damit den Filter – absichtlich "
+        "(Schadsoftware, VPN) oder durch eine Einstellung (Browser, Betriebssystem). Es kann "
+        "auch nur ruhen (Standby)."
+    ),
 }
 
 RULE_NAME = {
@@ -72,6 +86,8 @@ RULE_NAME = {
     "agent_login": "Laptop: Fern-Anmeldung",
     "agent_posture": "Laptop: Sicherheitsgrundlage aus",
     "agent_upload": "Laptop: viel Upload",
+    "dns_silent": "Keine DNS-Anfragen mehr",
+    "agent_dns_bypass": "Laptop: DNS an AdGuard vorbei",
 }
 STATUS_TEXT = {
     "new": "neu",
@@ -273,6 +289,12 @@ def build_context(
     elif incident.rule == "newly_registered_domain":
         ctx["neu_registrierte_domain"] = details.get("domain")
         ctx["von_adguard_blockiert"] = details.get("blocked") == "true"
+    elif incident.rule == "agent_dns_bypass":
+        ctx["programm"] = details.get("program")
+        ctx["art"] = details.get("kind")
+        ctx["port"] = details.get("port")  # Ziel-IP nie: keine Adressen an die KI
+    elif incident.rule == "dns_silent":
+        ctx["stunden_ohne_anfrage"] = details.get("silent_hours")
     elif incident.rule == "new_domain":
         ctx["neue_domain"] = details.get("domain")
         ctx["bisher_bekannte_domains"] = [d for d in known_domains if d != details.get("domain")][

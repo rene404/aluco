@@ -11,7 +11,15 @@ from starlette.testclient import TestClient
 
 from aluco.ai import Assessment
 from aluco.incidents import IncidentService
-from aluco.model import Finding, HistoryEntry, HistoryKind, IncidentStatus, Severity
+from aluco.model import (
+    Device,
+    Finding,
+    HistoryEntry,
+    HistoryKind,
+    IncidentStatus,
+    Severity,
+    TrustLevel,
+)
 from aluco.quality import rule_quality
 from aluco.runner import HISTORY_RETENTION, Runner
 from aluco.store import SCHEMA_VERSION, Store
@@ -72,6 +80,8 @@ def test_service_logs_lifecycle_without_identifiers(store: Store) -> None:
 
 
 def test_automatic_transitions_are_marked(store: Store) -> None:
+    # Agent-Vorfälle gibt es nur für bekannte Geräte (#135).
+    store.save_device(Device(mac=MAC_A, first_seen=T0, last_seen=T0, trust=TrustLevel.KNOWN))
     service = IncidentService(store)
     inc = service.ingest(_finding("agent_posture"), at=T0)
     assert inc.id is not None

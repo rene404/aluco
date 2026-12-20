@@ -23,7 +23,8 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from typing import Any
 
-from aluco.config import AgentSettings
+from aluco.config import NO_NAME, NO_PROCESS, PROCESS_GONE, AgentSettings
+from aluco.doh import bypass_kind
 from aluco.i18n import _
 from aluco.incidents import IncidentService
 from aluco.model import (
@@ -33,6 +34,7 @@ from aluco.model import (
     Finding,
     IncidentStatus,
     Severity,
+    address_confirmed,
     clean_text,
     normalize_mac,
     utcnow,
@@ -82,7 +84,7 @@ def hash_token(token: str) -> str:
 
 
 def agent_version(raw: Any) -> str | None:
-    """Versionsangabe des Agents ("3"), bereinigt; fehlt sie, ``None``."""
+    """Versionsangabe des Agents ("4"), bereinigt; fehlt sie, ``None``."""
     value = raw.get("agent_version") if isinstance(raw, dict) else None
     if not isinstance(value, str | int):
         return None
@@ -142,7 +144,9 @@ def ports(report: dict[str, list[dict[str, str]]]) -> dict[str, dict[str, str]]:
         if not r.get("port") or r.get("port") == "0" or _is_loopback(r.get("address", "")):
             continue
         proto = PROTOCOLS.get(r.get("protocol", ""), r.get("protocol", "?"))
-        program = r.get("name") or _short(r.get("path", "")) or "unbekannt"
+        pid = r.get("pid", "")
+        no_process = not r.get("name") and _no_process(pid)
+        program = r.get("name") or _short(r.get("path", "")) or _missing_program(pid)
         port = r["port"]
         if port.isdigit() and int(port) >= DYNAMIC_PORTS:
             # Zufällige Ports (Browser, AirPlay …) pro Programm zusammenfassen – sonst wäre
@@ -154,8 +158,21 @@ def ports(report: dict[str, list[dict[str, str]]]) -> dict[str, dict[str, str]]:
             "program": program,
             "path": _short(r.get("path", "")),
             "address": r.get("address", ""),
+            **({"no_process": "true"} if no_process else {}),
         }
     return out
+
+
+def _no_process(pid: str) -> bool:
+    """Prozess-ID 0 oder -1: Der Socket gehört keinem Prozess (z. B. dem macOS-Kern)."""
+    return pid.lstrip("-").isdigit() and int(pid) <= 0
+
+
+def _missing_program(pid: str) -> str:
+    """Platzhalter, wenn osquery den Prozess nicht kennt (#88)."""
+    if not pid:
+        return NO_NAME  # Agent vor Version 4: keine Prozess-ID im Bericht
+    return NO_PROCESS if _no_process(pid) else PROCESS_GONE
 
 
 def autostart(report: dict[str, list[dict[str, str]]]) -> dict[str, dict[str, str]]:
@@ -283,11 +300,10 @@ def quiet_port(data: dict[str, str], settings: AgentSettings, sip_on: bool | Non
     program = " ".join(data["program"].split()).casefold()
     if key in settings.port_allow or program in settings.port_allow:
         return True
-    return (
-        sip_on is True
-        and data["port"] == "dynamisch"
-        and data.get("path", "").startswith(SYSTEM_PATHS)
-    )
+    # Zufallsport eines Systemprogramms oder ohne Prozess (Kern-Socket, #88): Mit SIP kann
+    # dort kein Programm des Benutzers liegen – ein solches hätte Pfad und Prozess-ID.
+    system = data.get("path", "").startswith(SYSTEM_PATHS) or data.get("no_process") == "true"
+    return sip_on is True and data["port"] == "dynamisch" and system
 
 
 def process_report(
@@ -391,8 +407,13 @@ def _process_traffic(
 ) -> None:
     """Verbindungen und Datenmenge übernehmen (#75); viel Upload eines Programms → Vorfall."""
     mac = device.mac
-    for program, remote, port, proto in connections(report):
-        store.record_connection(mac, program, remote, port, proto, now)
+    # Unterwegs ist ein anderer DNS-Server normal – nur im Heimnetz zählt die Umgehung.
+    at_home = address_confirmed(device, now)
+    for program, remote, port, proto in sorted(connections(report)):
+        is_new = store.record_connection(mac, program, remote, port, proto, now)
+        kind = bypass_kind(remote, port, proto, settings.doh_extra) if at_home else None
+        if kind is not None:
+            _dns_bypass(store, service, device, program, kind, remote, port, is_new, now, result)
 
     current = traffic(report)
     if not current:
@@ -438,11 +459,48 @@ def _process_traffic(
         _ingest(store, service, finding, now, result)
 
 
+def _dns_bypass(
+    store: Any,
+    service: IncidentService,
+    device: Device,
+    program: str,
+    kind: str,
+    remote: str,
+    port: int,
+    is_new: bool,
+    now: datetime,
+    result: ReportResult,
+) -> None:
+    """#82: Programm löst Namen an AdGuard vorbei auf. Ein Vorfall je Programm und Art."""
+    finding = Finding(
+        rule="agent_dns_bypass",
+        severity=Severity.MEDIUM,
+        title=_(
+            "{label}: {program} umgeht AdGuard ({kind} zu {remote})",
+            label=device.label,
+            program=program,
+            kind=kind,
+            remote=remote,
+        ),
+        device_mac=device.mac,
+        key=f"{kind} {program}",
+        details={"program": program, "kind": kind, "remote": remote, "port": str(port)},
+    )
+    # Bestehende Verbindung nur beim ersten Mal melden; ein neues Ziel zählt (und öffnet
+    # einen erledigten Vorfall wieder), ein ignorierter Vorfall bleibt ignoriert.
+    if store.incident_by_fingerprint(finding.fingerprint) is not None and not is_new:
+        return
+    result.new_items.append(f"{_('DNS an AdGuard vorbei')}: {program} ({kind})")
+    _ingest(store, service, finding, now, result)
+
+
 def _ingest(
     store: Any, service: IncidentService, finding: Finding, now: datetime, result: ReportResult
 ) -> None:
     before = store.incident_by_fingerprint(finding.fingerprint)
     incident = service.ingest(finding, at=now)
+    if incident is None:
+        return  # Einstufung lässt den Vorfall nicht zu
     if before is None or before.status is IncidentStatus.RESOLVED:
         result.incidents += 1
         store.add_event(

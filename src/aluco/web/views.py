@@ -14,6 +14,7 @@ from zoneinfo import ZoneInfo
 
 from aluco.agent import POSTURE_CHECKS
 from aluco.ai import RULE_NAME
+from aluco.config import PROGRAM_PLACEHOLDERS
 from aluco.i18n import _, fmt_dec, ngettext
 from aluco.i18n import fmt_int as fmt_int
 from aluco.model import Device, Event, EventKind, Incident, Severity
@@ -373,6 +374,36 @@ def explain(incident: Incident) -> list[str]:
             if d.get("blocked") != "true"
             else _("AdGuard hat die Anfrage bereits blockiert")
         )
+    elif incident.rule == "agent_dns_bypass":
+        facts.append(
+            _(
+                "{program} hat Namen über {kind} bei {remote} aufgelöst – nicht über AdGuard",
+                program=d.get("program", "?"),
+                kind=d.get("kind", "?"),
+                remote=d.get("remote", "?"),
+            )
+        )
+        facts.append(
+            _(
+                "Domain-Regeln greifen für diese Anfragen nicht. Häufig: DNS über HTTPS im "
+                "Browser, VPN oder eigener DNS-Server – prüfen, ob das gewollt ist"
+            )
+        )
+    elif incident.rule == "dns_silent":
+        facts.append(
+            _(
+                "Online seit mindestens {hours} Stunden, aber keine einzige DNS-Anfrage über "
+                "AdGuard – vorher fragte das Gerät regelmäßig an",
+                hours=d.get("silent_hours", "?"),
+            )
+        )
+        facts.append(
+            _(
+                "Mögliche Ursachen: eigener DNS-Server, DNS über HTTPS/TLS (Browser, VPN, "
+                "Schadsoftware) oder das Gerät ruht nur"
+            )
+        )
+        facts.append(_("Erledigt sich von selbst, sobald das Gerät wieder über AdGuard anfragt"))
     elif incident.rule == "agent_port":
         facts.append(
             _(
@@ -384,6 +415,13 @@ def explain(incident: Incident) -> list[str]:
             )
         )
         facts.append(_("Programm: {path}", path=d.get("path") or d.get("program")))
+        if d.get("program") in PROGRAM_PLACEHOLDERS:
+            facts.append(
+                _(
+                    "osquery konnte keinen Prozess zuordnen: Der Port gehört dem System, oder "
+                    "das Programm war bei der Abfrage schon beendet"
+                )
+            )
         facts.append(_("Prüfen, ob du das Programm kennst und der Port nötig ist"))
     elif incident.rule == "agent_autostart":
         facts.append(

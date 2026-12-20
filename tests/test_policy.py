@@ -6,7 +6,7 @@ from typing import Any
 import pytest
 
 from aluco.model import STALE_AFTER, Device, TrustLevel
-from aluco.policy import NO_BEHAVIOUR, Action, allows, disconnect_refusal
+from aluco.policy import NO_BEHAVIOUR, Action, allows, disconnect_refusal, may_record
 from aluco.store import Store
 from tests.conftest import IP_A, IP_B, MAC_A, MAC_B, T0
 
@@ -27,6 +27,40 @@ MATRIX: dict[Action, set[TrustLevel]] = {
 def test_release_matrix(action: Action, trust: TrustLevel) -> None:
     device = Device(mac=MAC_A, first_seen=T0, last_seen=T0, trust=trust)
     assert allows(device, action) is (trust in MATRIX[action])
+
+
+# Welche Einstufung welche Vorfälle speichern darf – unabhängig vom Code, der sie erzeugt.
+RECORD: dict[str, set[TrustLevel]] = {
+    "new_device": set(TrustLevel),
+    "bad_domain": {KNOWN, IOT, GUEST},
+    "new_domain": {KNOWN, IOT},
+    "newly_registered_domain": {KNOWN, IOT},
+    "agent_port": {KNOWN},
+    "agent_autostart": {KNOWN},
+    "agent_login": {KNOWN},
+    "agent_posture": {KNOWN},
+    "agent_upload": {KNOWN},
+    "dns_silent": {KNOWN, IOT},
+    "agent_dns_bypass": {KNOWN},
+}
+
+
+@pytest.mark.parametrize("rule", sorted(RECORD))
+@pytest.mark.parametrize("trust", list(TrustLevel), ids=str)
+def test_record_matrix(rule: str, trust: TrustLevel) -> None:
+    device = Device(mac=MAC_A, first_seen=T0, last_seen=T0, trust=trust)
+    assert may_record(device, rule) is (trust in RECORD[rule])
+
+
+def test_record_matrix_covers_every_rule() -> None:
+    from aluco.model import RULE_HOLDS_BEHAVIOUR
+
+    assert set(RECORD) == set(RULE_HOLDS_BEHAVIOUR)
+
+
+def test_behaviour_without_a_known_device_is_never_recorded() -> None:
+    assert may_record(None, "bad_domain") is False
+    assert may_record(None, "new_device") is True
 
 
 def test_unclassified_and_company_devices_are_released_for_nothing() -> None:

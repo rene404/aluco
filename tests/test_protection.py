@@ -36,6 +36,7 @@ from aluco.model import (
     EventKind,
     Finding,
     Incident,
+    IncidentStatus,
     Severity,
     TrustLevel,
 )
@@ -52,6 +53,7 @@ from tests.conftest import IP_A, IP_B, MAC_A, MAC_B, T0
 MAC_C = "00:00:5e:00:53:04"
 HOSTNAME = "test-laptop"
 LISTED, RECENT = "listed.example", "recent.example"
+SECRET_DOMAIN = "intranet.firma.example"
 MINUTE = timedelta(minutes=1)
 
 
@@ -583,3 +585,53 @@ def test_overview_asks_to_classify_new_devices(store: Store, tmp_path: Path) -> 
         set_trust(s, mac, TrustLevel.KNOWN)
     s.close()
     assert "noch nicht eingestuft" not in client.get("/").text
+
+
+# --- Letzte Prüfung beim Speichern von Vorfällen --------------------------------------
+
+
+@pytest.mark.parametrize(
+    "trust", [TrustLevel.UNKNOWN, TrustLevel.COMPANY, TrustLevel.GUEST], ids=str
+)
+def test_ingest_refuses_behaviour_of_devices_without_release(
+    store: Store, trust: TrustLevel
+) -> None:
+    """Auch ein Aufrufer, der die Einstufung nicht prüft, speichert nichts (#135)."""
+    from aluco.incidents import IncidentService
+
+    store.save_device(Device(mac=MAC_A, first_seen=T0, last_seen=T0, trust=trust))
+    service = IncidentService(store)
+    finding = Finding(
+        rule="new_domain",
+        severity=Severity.LOW,
+        title=f"Neue Domain {SECRET_DOMAIN}",
+        device_mac=MAC_A,
+        key=SECRET_DOMAIN,
+        details={"domain": SECRET_DOMAIN},
+    )
+    assert service.ingest(finding, at=T0) is None
+    assert service.ingest(replace(finding, rule="agent_port"), at=T0) is None
+    assert SECRET_DOMAIN not in "\n".join(store._db.iterdump())
+
+
+def test_ingest_does_not_reopen_hidden_legacy_incident(store: Store) -> None:
+    """Altvorfall eines heute nicht eingestuften Geräts bleibt, wie er ist."""
+    from aluco.incidents import IncidentService
+
+    store.save_device(Device(mac=MAC_A, first_seen=T0, last_seen=T0, trust=TrustLevel.KNOWN))
+    service = IncidentService(store)
+    finding = Finding(
+        rule="new_domain", severity=Severity.LOW, title="t", device_mac=MAC_A, key="x.example"
+    )
+    first = service.ingest(finding, at=T0)
+    assert first is not None and first.id is not None
+    service.transition(first.id, IncidentStatus.RESOLVED, at=T0)
+    device = store.device(MAC_A)
+    assert device is not None
+    store.save_device(replace(device, trust=TrustLevel.UNKNOWN))
+
+    assert service.ingest(finding, at=T0 + MINUTE) is None
+    raw = store._db.execute(
+        "SELECT status, occurrences FROM incidents WHERE id = ?", (first.id,)
+    ).fetchone()
+    assert (raw[0], raw[1]) == ("resolved", 1)

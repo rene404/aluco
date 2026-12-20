@@ -24,8 +24,8 @@ class ConfigError(ValueError):
 Network = ipaddress.IPv4Network | ipaddress.IPv6Network
 
 
-def parse_networks(raw: str | None) -> tuple[Network, ...]:
-    """``ALUCO_EXCLUDE_NETS``: Netze in CIDR-Schreibweise, durch Komma getrennt."""
+def parse_networks(raw: str | None, name: str = "ALUCO_EXCLUDE_NETS") -> tuple[Network, ...]:
+    """Netze in CIDR-Schreibweise, durch Komma getrennt (``name`` für die Fehlermeldung)."""
     nets: list[Network] = []
     for item in (raw or "").split(","):
         if not item.strip():
@@ -33,7 +33,7 @@ def parse_networks(raw: str | None) -> tuple[Network, ...]:
         try:
             nets.append(ipaddress.ip_network(item.strip(), strict=False))
         except ValueError as exc:
-            raise ConfigError(f"ALUCO_EXCLUDE_NETS: {item.strip()!r} ist kein Netz") from exc
+            raise ConfigError(f"{name}: {item.strip()!r} ist kein Netz") from exc
     return tuple(nets)
 
 
@@ -98,9 +98,22 @@ class FirewallSettings:
         return bool(self.url)
 
 
+# Stehen statt eines Programmnamens, wenn osquery keinen Prozess zuordnen kann (#88).
+NO_PROCESS = "(ohne Prozess)"  # Socket gehört keinem Prozess, z. B. dem macOS-Kern
+PROCESS_GONE = "(Prozess beendet)"  # Prozess war bei der Abfrage schon weg
+NO_NAME = "unbekannt"  # Agent vor Version 4 meldet keine Prozess-ID
+PROGRAM_PLACEHOLDERS = frozenset({NO_PROCESS, PROCESS_GONE, NO_NAME})
+
+
 def _allow_entry(item: str) -> str:
     """Groß/klein egal; zufällige Ports auch als ``dynamic/tcp …`` (englische Oberfläche)."""
     entry = " ".join(item.split()).casefold()
+    if entry in {p.casefold() for p in PROGRAM_PLACEHOLDERS}:
+        # Gäbe jeden Port ohne Programmnamen frei, auch feste – nur mit Port erlaubt.
+        raise ConfigError(
+            f"ALUCO_AGENT_PORT_ALLOW: {item.strip()!r} allein gibt jeden Port ohne "
+            f"Programmnamen frei – mit Port angeben, z. B. 'dynamisch/udp {item.strip()}'"
+        )
     return "dynamisch/" + entry[len("dynamic/") :] if entry.startswith("dynamic/") else entry
 
 
@@ -118,6 +131,8 @@ class AgentSettings:
     upload_mb: int = DEFAULT_AGENT_UPLOAD_MB
     # Programme, deren Upload nie gemeldet wird
     upload_allow: frozenset[str] = frozenset()
+    # #82: weitere DNS-über-HTTPS-Server (Netze), zusätzlich zur eingebauten Liste
+    doh_extra: tuple[Network, ...] = ()
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "port_allow", frozenset(map(_allow_entry, self.port_allow)))
@@ -157,6 +172,7 @@ def agent_settings_from_env(env: Mapping[str, str] | None = None) -> AgentSettin
         traffic=traffic,
         upload_mb=upload_mb,
         upload_allow=upload_allow,
+        doh_extra=parse_networks(e.get("ALUCO_AGENT_DOH_EXTRA", ""), "ALUCO_AGENT_DOH_EXTRA"),
     )
 
 
@@ -249,6 +265,8 @@ class Config:
     # Netze, aus denen Aluco nichts übernimmt – weder Geräte noch DNS-Anfragen (z. B. ein
     # Firmen-VLAN). Greift vor jeder Einstufung, auch nach einer abgebrochenen Einrichtung.
     exclude_nets: tuple[Network, ...] = ()
+    # #82: so viele volle Stunden ohne DNS-Anfrage über AdGuard → Vorfall; 0 = aus
+    dns_silent_hours: int = 12
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> Config:
@@ -302,7 +320,10 @@ class Config:
             timezone=_timezone(opt("TZ")),
             language=_language(opt("ALUCO_LANGUAGE")),
             exclude_nets=parse_networks(opt("ALUCO_EXCLUDE_NETS")),
+            dns_silent_hours=integer("ALUCO_DNS_SILENT_HOURS", 12, 0),
         )
+        if cfg.dns_silent_hours and not 2 <= cfg.dns_silent_hours <= 168:
+            raise ConfigError("ALUCO_DNS_SILENT_HOURS muss 0 (aus) oder 2 bis 168 sein")
         if cfg.report_hour > 23:
             raise ConfigError("ALUCO_REPORT_HOUR muss zwischen 0 und 23 liegen")
         try:
