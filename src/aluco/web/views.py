@@ -374,6 +374,21 @@ def explain(incident: Incident) -> list[str]:
             if d.get("blocked") != "true"
             else _("AdGuard hat die Anfrage bereits blockiert")
         )
+    elif incident.rule == "dns_silent":
+        facts.append(
+            _(
+                "Online seit mindestens {hours} Stunden, aber keine einzige DNS-Anfrage über "
+                "AdGuard – vorher fragte das Gerät regelmäßig an",
+                hours=d.get("silent_hours", "?"),
+            )
+        )
+        facts.append(
+            _(
+                "Mögliche Ursachen: eigener DNS-Server, DNS über HTTPS/TLS (Browser, VPN, "
+                "Schadsoftware) oder das Gerät ruht nur"
+            )
+        )
+        facts.append(_("Erledigt sich von selbst, sobald das Gerät wieder über AdGuard anfragt"))
     elif incident.rule == "agent_port":
         facts.append(
             _(

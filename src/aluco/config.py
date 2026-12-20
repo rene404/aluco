@@ -262,6 +262,8 @@ class Config:
     # Netze, aus denen Aluco nichts übernimmt – weder Geräte noch DNS-Anfragen (z. B. ein
     # Firmen-VLAN). Greift vor jeder Einstufung, auch nach einer abgebrochenen Einrichtung.
     exclude_nets: tuple[Network, ...] = ()
+    # #82: so viele volle Stunden ohne DNS-Anfrage über AdGuard → Vorfall; 0 = aus
+    dns_silent_hours: int = 12
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> Config:
@@ -315,7 +317,10 @@ class Config:
             timezone=_timezone(opt("TZ")),
             language=_language(opt("ALUCO_LANGUAGE")),
             exclude_nets=parse_networks(opt("ALUCO_EXCLUDE_NETS")),
+            dns_silent_hours=integer("ALUCO_DNS_SILENT_HOURS", 12, 0),
         )
+        if cfg.dns_silent_hours and not 2 <= cfg.dns_silent_hours <= 168:
+            raise ConfigError("ALUCO_DNS_SILENT_HOURS muss 0 (aus) oder 2 bis 168 sein")
         if cfg.report_hour > 23:
             raise ConfigError("ALUCO_REPORT_HOUR muss zwischen 0 und 23 liegen")
         try:

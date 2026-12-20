@@ -28,6 +28,7 @@ TRANSLATED_MODULES = (
     "engine.py",
     "rules.py",
     "incidents.py",
+    "dns_silence.py",
     "quarantine.py",
     "agent.py",
     "notify.py",

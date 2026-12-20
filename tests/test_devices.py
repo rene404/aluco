@@ -190,7 +190,7 @@ def test_company_switch_leaves_no_behaviour_data(store: Store) -> None:
     leftovers = [s for s in SECRETS if s in dump]
     assert leftovers == [], f"nach dem Umstellen noch in der Datenbank: {leftovers}"
     assert [i.rule for i in store.incidents()] == ["new_device"]
-    assert change.incidents_deleted == 8  # alle Verhaltensregeln, new_device bleibt
+    assert change.incidents_deleted == 9  # alle Verhaltensregeln, new_device bleibt
 
 
 def test_company_behaviour_incidents_are_never_served(store: Store) -> None:
@@ -228,9 +228,9 @@ def test_delete_legacy_data_removes_hidden_behaviour(store: Store) -> None:
     assert device is not None
     store.save_device(replace(device, trust=TrustLevel.UNKNOWN))  # Stand nach dem Update
     domains, incidents, other = store.behaviour_data(MAC_A)
-    assert (domains, incidents, other) == (1, 8, True)
+    assert (domains, incidents, other) == (1, 9, True)
 
-    assert delete_legacy_data(store, MAC_A) == (1, 8)
+    assert delete_legacy_data(store, MAC_A) == (1, 9)
 
     dump = "\n".join(store._db.iterdump())
     assert [s for s in SECRETS if s in dump] == []
