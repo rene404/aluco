@@ -2,12 +2,19 @@
 
 Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions follow [SemVer](https://semver.org/).
 
-## [Unreleased]
+## [0.10.0] – 2026-12-20
+
+Delete old data of unclassified devices; **AdGuard Home v1.0.2** with a security fix. No database change (schema v13).
+
+### Security
+- **AdGuard Home v1.0.2** (from v1.0.1): fixes crashes that could be triggered from outside ([GHSA-8xv2-p3c9-j63f](https://github.com/AdguardTeam/golibs/security/advisories/GHSA-8xv2-p3c9-j63f)). Update soon if your AdGuard Home is reachable from devices you do not control.
 
 ### Added
 - **Delete old data of an unclassified device** on its device page. Data that Aluco stored before 0.9.0 about a device that is not classified is hidden and would come back on classification; the page now shows how much there is and a "Delete old data" button. It deletes the same as classifying the device as a company device – domains, behaviour incidents and their AI assessments, timeline entries, DNS statistics and laptop agent reports – but keeps the trust level, the "new device" incident and a registered laptop agent.
 
 ### Changed
+- **NetAlertX 26.12.0** (from 26.11.1): more robust scans – a hanging device no longer stops the whole scan cycle.
+- Python dependencies updated (`uvicorn` 0.56.0, `anthropic` 2.20.0, `ruff` 0.17.7).
 - **AI sample set reduced to the incidents that are assessed in operation** (30 instead of 38 cases): cases for new devices, unclassified devices and guests removed or moved to trust level `known`. `aluco ai-eval` now rejects a case whose device would never be assessed. Measured with Claude Opus 5.5 via OpenRouter (German, 30 cases × 2): 60/60.
 
 ## [0.9.0] – 2026-12-19
@@ -255,6 +262,7 @@ First version: software for **stage 0** (inventory + DNS log without rebuilding 
 - Dashboard without built-in HTTPS – a reverse proxy with TLS is recommended.
 - NetAlertX scan and continuous operation on the Raspberry Pi not yet tested.
 
+[0.10.0]: https://github.com/rene404/aluco/releases/tag/v0.10.0
 [0.9.0]: https://github.com/rene404/aluco/releases/tag/v0.9.0
 [0.8.1]: https://github.com/rene404/aluco/releases/tag/v0.8.1
 [0.8.0]: https://github.com/rene404/aluco/releases/tag/v0.8.0
