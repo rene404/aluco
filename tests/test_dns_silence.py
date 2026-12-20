@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import datetime, timedelta
 
 import pytest
@@ -68,6 +69,39 @@ def test_silent_device_gets_one_incident_and_it_resolves_itself(store: Store) ->
     resolved = store.incident_by_id(incident.id)
     assert resolved is not None and resolved.status is IncidentStatus.RESOLVED
     assert store.history()[-1].manual is False
+
+
+def test_ignored_incident_is_left_alone(store: Store) -> None:
+    from aluco.incidents import IncidentService
+
+    _setup(store)
+    [incident] = dns_silence.check(store, NOW, WINDOW).opened
+    assert incident.id is not None
+    IncidentService(store).transition(incident.id, IncidentStatus.IGNORED, at=NOW)
+    for minutes in (5, 10, 15):
+        assert dns_silence.check(store, NOW + timedelta(minutes=minutes), WINDOW).opened == []
+    after = store.incident_by_id(incident.id)
+    assert after is not None and after.status is IncidentStatus.IGNORED
+    assert after.occurrences == 1
+
+    store.count_query(MAC_A, "example.org", NOW + timedelta(minutes=20), False)
+    assert dns_silence.check(store, NOW + timedelta(hours=1), WINDOW).resolved == 0
+
+
+def test_silent_again_after_resolution_reopens(store: Store) -> None:
+    _setup(store)
+    [incident] = dns_silence.check(store, NOW, WINDOW).opened
+    store.count_query(MAC_A, "example.org", NOW + timedelta(minutes=10), False)
+    assert dns_silence.check(store, NOW + timedelta(hours=1), WINDOW).resolved == 1
+    for h in range(7, 14):
+        store.count_query(MAC_B, "example.net", START + timedelta(hours=h, minutes=5), False)
+    later = NOW + timedelta(hours=7, minutes=30)
+    device = store.device(MAC_A)
+    assert device is not None
+    store.save_device(replace(device, last_seen=later))  # weiter im Netz gesehen
+    reopened = dns_silence.check(store, later, WINDOW).opened
+    assert [i.id for i in reopened] == [incident.id]
+    assert reopened[0].status is IncidentStatus.NEW
 
 
 def test_gap_in_adguard_data_means_no_conclusion(store: Store) -> None:

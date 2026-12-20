@@ -66,9 +66,8 @@ def check(store: Store, now: datetime, window: timedelta) -> SilenceResult:
         if not allows(device, Action.DNS_CAPTURE):
             continue
         finding = _finding(device, window)
-        open_incident = store.incident_by_fingerprint(finding.fingerprint)
-        if open_incident is not None and not open_incident.is_open:
-            open_incident = None
+        existing = store.incident_by_fingerprint(finding.fingerprint)
+        open_incident = existing if existing is not None and existing.is_open else None
         recent = sum(t for h, t, _b in store.dns_hourly(start, mac=device.mac))
         if recent:
             if open_incident is not None and open_incident.id is not None:
@@ -81,7 +80,9 @@ def check(store: Store, now: datetime, window: timedelta) -> SilenceResult:
                 )
                 result.resolved += 1
             continue
-        if open_incident is not None or not _silent_while_online(store, device, start, now):
+        if existing is not None and existing.status is not IncidentStatus.RESOLVED:
+            continue  # schon gemeldet, ignoriert oder getrennt: nicht bei jedem Lauf zählen
+        if not _silent_while_online(store, device, start, now):
             continue
         before = sum(t for _h, t, _b in store.dns_hourly(start - HISTORY, mac=device.mac))
         if before < MIN_QUERIES:
