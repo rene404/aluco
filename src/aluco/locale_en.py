@@ -298,6 +298,10 @@ EN: dict[str, str] = {
         "nothing. Classify the device below."
     ),
     "Geräte einstufen": "Classify devices",
+    "osquery konnte keinen Prozess zuordnen: Der Port gehört dem System, oder das Programm war bei der Abfrage schon beendet": (
+        "osquery could not match a process: the port belongs to the system, or the program "
+        "had already ended when it was queried"
+    ),
     "Altdaten löschen": "Delete old data",
     "Altdaten von {label} endgültig löschen?": "Permanently delete the old data of {label}?",
     "Altdaten gelöscht: {domains} Domains und {incidents} Vorfälle.": (

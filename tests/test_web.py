@@ -317,3 +317,20 @@ def test_delete_legacy_data_refused_for_classified_device(client: TestClient) ->
     assert r.status_code == 400 and "schon eingestuft" in r.text
     assert client.post(f"/devices/{MAC_A}/forget").status_code == 403  # ohne Origin
     assert "tracker.example" in client.get(f"/devices/{MAC_A}").text
+
+
+def test_port_incident_without_process_is_explained() -> None:
+    from aluco.model import Incident, IncidentStatus, Severity
+    from aluco.web.views import explain
+
+    def incident(program: str) -> Incident:
+        return Incident(
+            id=1, fingerprint="f", rule="agent_port", severity=Severity.MEDIUM, title="t",
+            status=IncidentStatus.NEW, created_at=T0, updated_at=T0, device_mac=MAC_A,
+            details={"port": "dynamisch", "protocol": "udp", "program": program},
+        )  # fmt: skip
+
+    hint = "osquery konnte keinen Prozess zuordnen"
+    assert any(hint in f for f in explain(incident("(ohne Prozess)")))
+    assert any(hint in f for f in explain(incident("unbekannt")))
+    assert not any(hint in f for f in explain(incident("firefox")))
