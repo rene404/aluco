@@ -107,6 +107,18 @@ Aluco reports queries to domains that were registered only within the last 14 da
 - `ALUCO_NRD_ALLOW`: your own or known new domains that never count as newly registered (including subdomains), e.g. `myclub-2026.example, new-shop.example`.
 - `ALUCO_NRD_FEEDS=off` turns the rule off, e.g. with a limited data plan. Your own lists: `name=https-URL` (plain domains).
 
+### Devices that stop using AdGuard
+
+A device that bypasses AdGuard – with its own DNS server or DNS over HTTPS/TLS (browser, VPN, malware) – escapes every domain rule. Aluco reports a device that used to query AdGuard and has now been online for `ALUCO_DNS_SILENT_HOURS` full hours (default 12) without a single query: "No more DNS queries", severity low (dashboard only with the default push threshold).
+
+- Only devices classified as known or IoT, with at least 10 queries in the 7 days before, a confirmed address and online for the whole period.
+- Only if AdGuard saw queries in every hour of the period – otherwise AdGuard was more likely down than the device silent.
+- Resolves itself as soon as the device queries AdGuard again.
+- Not detected: a device that never used AdGuard (it has nothing to compare with – often a quiet printer or a device that queries over IPv6), and partial bypass, e.g. only the browser uses DNS over HTTPS while the system still queries AdGuard. A device in standby can trigger it; mark the incident as ignored.
+- `ALUCO_DNS_SILENT_HOURS=0` turns the rule off.
+
+Blocking the bypass itself (redirect port 53 to AdGuard, block known DNS-over-HTTPS servers) is done in the firewall, not in Aluco.
+
 ## Switching DNS in the router
 
 Only once AdGuard answers on the server.

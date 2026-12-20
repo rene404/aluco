@@ -95,6 +95,12 @@ RULE_TEXT_EN = {
         "An IoT device (e.g. TV, smart plug) queried a domain it has never queried before, "
         "after its learning phase was completed."
     ),
+    "dns_silent": (
+        "A device that used to query the home network's DNS filter regularly has been online "
+        "for several hours without a single query. It probably uses another DNS server or DNS "
+        "over HTTPS/TLS and so bypasses the filter – on purpose (malware, VPN) or through a "
+        "setting (browser, operating system). It may also just be idle (standby)."
+    ),
 }
 
 CONTEXT_KEYS_EN = {
@@ -122,6 +128,7 @@ CONTEXT_KEYS_EN = {
     "neu_registrierte_domain": "newly_registered_domain",
     "neue_domain": "new_domain",
     "bisher_bekannte_domains": "previously_known_domains",
+    "stunden_ohne_anfrage": "hours_without_query",
     "andere_vorfaelle_des_geraets": "other_incidents_of_device",
     "vorfall": "incident",
     "zeit": "time",

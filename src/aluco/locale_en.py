@@ -123,6 +123,22 @@ EN: dict[str, str] = {
     "Laptop: neuer Autostart": "Laptop: new autostart",
     "Laptop: Fern-Anmeldung": "Laptop: remote login",
     "Laptop: viel Upload": "Laptop: large upload",
+    "Keine DNS-Anfragen mehr": "No more DNS queries",
+    "{label} fragt seit {hours} Stunden nicht mehr über AdGuard an": (
+        "{label} has not queried AdGuard for {hours} hours"
+    ),
+    "DNS-Anfragen über AdGuard sind wieder da": "DNS queries through AdGuard are back",
+    "Online seit mindestens {hours} Stunden, aber keine einzige DNS-Anfrage über AdGuard – vorher fragte das Gerät regelmäßig an": (
+        "Online for at least {hours} hours, but not a single DNS query through AdGuard – "
+        "before, the device queried regularly"
+    ),
+    "Mögliche Ursachen: eigener DNS-Server, DNS über HTTPS/TLS (Browser, VPN, Schadsoftware) oder das Gerät ruht nur": (
+        "Possible causes: its own DNS server, DNS over HTTPS/TLS (browser, VPN, malware), or "
+        "the device is just idle"
+    ),
+    "Erledigt sich von selbst, sobald das Gerät wieder über AdGuard anfragt": (
+        "Resolves itself as soon as the device queries through AdGuard again"
+    ),
     "Laptop: Sicherheitsgrundlage aus": "Laptop: security setting off",
     # --- Übersicht ----------------------------------------------------------------------
     "Lagebild": "Status",
