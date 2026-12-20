@@ -24,6 +24,7 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from aluco.config import NO_NAME, NO_PROCESS, PROCESS_GONE, AgentSettings
+from aluco.doh import bypass_kind
 from aluco.i18n import _
 from aluco.incidents import IncidentService
 from aluco.model import (
@@ -33,6 +34,7 @@ from aluco.model import (
     Finding,
     IncidentStatus,
     Severity,
+    address_confirmed,
     clean_text,
     normalize_mac,
     utcnow,
@@ -405,8 +407,13 @@ def _process_traffic(
 ) -> None:
     """Verbindungen und Datenmenge übernehmen (#75); viel Upload eines Programms → Vorfall."""
     mac = device.mac
-    for program, remote, port, proto in connections(report):
-        store.record_connection(mac, program, remote, port, proto, now)
+    # Unterwegs ist ein anderer DNS-Server normal – nur im Heimnetz zählt die Umgehung.
+    at_home = address_confirmed(device, now)
+    for program, remote, port, proto in sorted(connections(report)):
+        is_new = store.record_connection(mac, program, remote, port, proto, now)
+        kind = bypass_kind(remote, port, proto, settings.doh_extra) if at_home else None
+        if kind is not None:
+            _dns_bypass(store, service, device, program, kind, remote, port, is_new, now, result)
 
     current = traffic(report)
     if not current:
@@ -450,6 +457,41 @@ def _process_traffic(
             details={"program": program, "upload_mb": str(mb), "limit_mb": str(settings.upload_mb)},
         )
         _ingest(store, service, finding, now, result)
+
+
+def _dns_bypass(
+    store: Any,
+    service: IncidentService,
+    device: Device,
+    program: str,
+    kind: str,
+    remote: str,
+    port: int,
+    is_new: bool,
+    now: datetime,
+    result: ReportResult,
+) -> None:
+    """#82: Programm löst Namen an AdGuard vorbei auf. Ein Vorfall je Programm und Art."""
+    finding = Finding(
+        rule="agent_dns_bypass",
+        severity=Severity.MEDIUM,
+        title=_(
+            "{label}: {program} umgeht AdGuard ({kind} zu {remote})",
+            label=device.label,
+            program=program,
+            kind=kind,
+            remote=remote,
+        ),
+        device_mac=device.mac,
+        key=f"{kind} {program}",
+        details={"program": program, "kind": kind, "remote": remote, "port": str(port)},
+    )
+    # Bestehende Verbindung nur beim ersten Mal melden; ein neues Ziel zählt (und öffnet
+    # einen erledigten Vorfall wieder), ein ignorierter Vorfall bleibt ignoriert.
+    if store.incident_by_fingerprint(finding.fingerprint) is not None and not is_new:
+        return
+    result.new_items.append(f"{_('DNS an AdGuard vorbei')}: {program} ({kind})")
+    _ingest(store, service, finding, now, result)
 
 
 def _ingest(
