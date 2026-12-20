@@ -14,6 +14,7 @@ from zoneinfo import ZoneInfo
 
 from aluco.agent import POSTURE_CHECKS
 from aluco.ai import RULE_NAME
+from aluco.config import PROGRAM_PLACEHOLDERS
 from aluco.i18n import _, fmt_dec, ngettext
 from aluco.i18n import fmt_int as fmt_int
 from aluco.model import Device, Event, EventKind, Incident, Severity
@@ -384,6 +385,13 @@ def explain(incident: Incident) -> list[str]:
             )
         )
         facts.append(_("Programm: {path}", path=d.get("path") or d.get("program")))
+        if d.get("program") in PROGRAM_PLACEHOLDERS:
+            facts.append(
+                _(
+                    "osquery konnte keinen Prozess zuordnen: Der Port gehört dem System, oder "
+                    "das Programm war bei der Abfrage schon beendet"
+                )
+            )
         facts.append(_("Prüfen, ob du das Programm kennst und der Port nötig ist"))
     elif incident.rule == "agent_autostart":
         facts.append(

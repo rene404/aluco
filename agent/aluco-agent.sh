@@ -60,10 +60,10 @@ chmod 600 "$tmp"
 trap 'rm -f "$tmp"' EXIT
 
 {
-  printf '{"agent_version":"3"'
+  printf '{"agent_version":"4"'
   printf ',"system":%s' "$(q "SELECT hostname, computer_name, hardware_model FROM system_info;")"
   printf ',"os":%s' "$(q "SELECT name, version FROM os_version;")"
-  printf ',"listening_ports":%s' "$(q "SELECT DISTINCT lp.port, lp.protocol, lp.address, p.name, p.path FROM listening_ports lp LEFT JOIN processes p USING (pid) WHERE lp.port != 0;")"
+  printf ',"listening_ports":%s' "$(q "SELECT DISTINCT lp.port, lp.protocol, lp.address, lp.pid, p.name, p.path FROM listening_ports lp LEFT JOIN processes p USING (pid) WHERE lp.port != 0;")"
   printf ',"autostart":%s' "$(q "SELECT label, path, program, program_arguments FROM launchd WHERE (run_at_load = '1' OR keep_alive = '1') AND path NOT LIKE '/System/%';")"
   printf ',"logged_in_users":%s' "$(q "SELECT user, type, host FROM logged_in_users;")"
   printf ',"firewall":%s' "$(q "SELECT global_state FROM alf;")"

@@ -57,7 +57,7 @@ def run_agent(tmp_path: Path, conf_extra: str = "") -> tuple[dict, str, str]:
 
 def test_without_consent_nothing_about_traffic_is_collected(tmp_path: Path) -> None:
     report, calls, _ = run_agent(tmp_path)
-    assert report["agent_version"] == "3"
+    assert report["agent_version"] == "4"
     assert "connections" not in report and "traffic" not in report
     assert "process_open_sockets" not in calls
     assert "nettop" not in calls

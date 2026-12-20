@@ -98,9 +98,22 @@ class FirewallSettings:
         return bool(self.url)
 
 
+# Stehen statt eines Programmnamens, wenn osquery keinen Prozess zuordnen kann (#88).
+NO_PROCESS = "(ohne Prozess)"  # Socket gehört keinem Prozess, z. B. dem macOS-Kern
+PROCESS_GONE = "(Prozess beendet)"  # Prozess war bei der Abfrage schon weg
+NO_NAME = "unbekannt"  # Agent vor Version 4 meldet keine Prozess-ID
+PROGRAM_PLACEHOLDERS = frozenset({NO_PROCESS, PROCESS_GONE, NO_NAME})
+
+
 def _allow_entry(item: str) -> str:
     """Groß/klein egal; zufällige Ports auch als ``dynamic/tcp …`` (englische Oberfläche)."""
     entry = " ".join(item.split()).casefold()
+    if entry in {p.casefold() for p in PROGRAM_PLACEHOLDERS}:
+        # Gäbe jeden Port ohne Programmnamen frei, auch feste – nur mit Port erlaubt.
+        raise ConfigError(
+            f"ALUCO_AGENT_PORT_ALLOW: {item.strip()!r} allein gibt jeden Port ohne "
+            f"Programmnamen frei – mit Port angeben, z. B. 'dynamisch/udp {item.strip()}'"
+        )
     return "dynamisch/" + entry[len("dynamic/") :] if entry.startswith("dynamic/") else entry
 
 
