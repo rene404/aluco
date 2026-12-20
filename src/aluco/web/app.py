@@ -51,7 +51,12 @@ from aluco.config import (
     db_path_from_env,
     firewall_settings_from_env,
 )
-from aluco.devices import DeviceBlockedError, DeviceNotFoundError, update_device
+from aluco.devices import (
+    DeviceBlockedError,
+    DeviceNotFoundError,
+    delete_legacy_data,
+    update_device,
+)
 from aluco.incidents import ALLOWED_TRANSITIONS, IncidentService, TransitionError
 from aluco.model import (
     OPEN_STATUSES,
@@ -578,6 +583,8 @@ def create_app(
             traffic = s.top_traffic(mac, since=now - timedelta(hours=24)) if agent else []
             conns = s.connections(mac, since=now - timedelta(hours=24)) if agent else []
             block = s.block(mac)
+            # Altdaten (vor 0.9.0) eines nicht eingestuften Geräts: ausgeblendet, löschbar.
+            legacy = s.behaviour_data(mac) if device.trust is TrustLevel.UNKNOWN else None
         if only_new:
             domains = [d for d in domains if d[1] >= week_ago]
         return render(
@@ -602,6 +609,12 @@ def create_app(
             connections=conns,
             day_ago=now - timedelta(hours=24),
             posture_names={k: v[0] for k, v in POSTURE_CHECKS.items()},
+            legacy=legacy if legacy and any(legacy) else None,
+            forgot=(
+                request.query_params.get("forgot", "")
+                if re.fullmatch(r"\d{1,6}-\d{1,6}", request.query_params.get("forgot", ""))
+                else ""
+            ),
             saved=request.query_params.get("saved") == "1",
             released=request.query_params.get("released") == "1",
             deleted=(
@@ -632,6 +645,21 @@ def create_app(
 
         failed = await run_in_threadpool(work)
         return failed or RedirectResponse(f"/devices/{mac}?released=1", status_code=303)
+
+    async def device_forget(request: Request) -> Response:
+        """Altdaten eines nicht eingestuften Geräts löschen."""
+        try:
+            mac = normalize_mac(request.path_params["mac"])
+            with store() as s:
+                domains, incidents = delete_legacy_data(s, mac)
+        except DeviceNotFoundError as e:
+            return PlainTextResponse(str(e), status_code=404)
+        except ValueError as e:
+            return PlainTextResponse(str(e), status_code=400)
+        target = f"/devices/{mac}?forgot={domains}-{incidents}"
+        if is_htmx(request):  # Bestätigt über hx-confirm: Seite mit Ergebnis neu laden
+            return Response(status_code=204, headers={"HX-Redirect": target})
+        return RedirectResponse(target, status_code=303)
 
     async def device_update(request: Request) -> Response:
         form = await request.form()
@@ -746,6 +774,7 @@ def create_app(
         Route("/devices/{mac}", device_detail),
         Route("/devices/{mac}", device_update, methods=["POST"]),
         Route("/devices/{mac}/release", device_release, methods=["POST"]),
+        Route("/devices/{mac}/forget", device_forget, methods=["POST"]),
         Mount("/static", StaticFiles(directory=HERE / "static"), name="static"),
     ]
     return Starlette(routes=routes, middleware=[Middleware(BaseHTTPMiddleware, dispatch=guard)])

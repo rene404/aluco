@@ -287,3 +287,33 @@ def test_overview_shows_unreachable_and_incomplete_sources(client: TestClient, d
     assert "Datenquelle nicht erreichbar" in html
     assert "Daten unvollständig" in html
     assert "adguardhome: Seitenlimit erreicht" in html
+
+
+def test_delete_legacy_data_of_unclassified_device(client: TestClient, db: Path) -> None:
+    from aluco.devices import set_trust
+
+    s = Store(db)
+    set_trust(s, MAC_A, TrustLevel.UNKNOWN)  # wie nach dem Update auf 0.9.0
+    s.close()
+    login(client)
+    page = client.get(f"/devices/{MAC_A}").text
+    assert "noch Daten gespeichert: 2 Domains, 1 Vorfälle, DNS-Statistik" in page
+    assert "tracker.example" not in page
+
+    r = client.post(f"/devices/{MAC_A}/forget", headers=ORIGIN | {"HX-Request": "true"})
+    assert r.status_code == 204 and r.headers["HX-Redirect"] == f"/devices/{MAC_A}?forgot=2-1"
+    page = client.get(r.headers["HX-Redirect"]).text
+    assert "Altdaten gelöscht: 2 Domains und 1 Vorfälle." in page
+    assert "noch Daten gespeichert" not in client.get(f"/devices/{MAC_A}").text
+    s = Store(db)
+    assert s.behaviour_data(MAC_A) == (0, 0, False)
+    s.close()
+
+
+def test_delete_legacy_data_refused_for_classified_device(client: TestClient) -> None:
+    login(client)
+    assert "noch Daten gespeichert" not in client.get(f"/devices/{MAC_A}").text  # IoT
+    r = client.post(f"/devices/{MAC_A}/forget", headers=ORIGIN)
+    assert r.status_code == 400 and "schon eingestuft" in r.text
+    assert client.post(f"/devices/{MAC_A}/forget").status_code == 403  # ohne Origin
+    assert "tracker.example" in client.get(f"/devices/{MAC_A}").text
