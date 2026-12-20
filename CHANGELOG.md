@@ -7,7 +7,7 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versio
 Delete old data of unclassified devices; **AdGuard Home v1.0.2** with a security fix. No database change (schema v13).
 
 ### Security
-- **AdGuard Home v1.0.2** (from v1.0.1): fixes crashes that could be triggered from outside ([GHSA-8xv2-p3c9-j63f](https://github.com/AdguardTeam/golibs/security/advisories/GHSA-8xv2-p3c9-j63f)). Update soon if your AdGuard Home is reachable from devices you do not control.
+- **AdGuard Home v1.0.2** (from v1.0.1): fixes crashes (panics) that could be triggered easily ([GHSA-8xv2-p3c9-j63f](https://github.com/AdguardTeam/golibs/security/advisories/GHSA-8xv2-p3c9-j63f)). Update soon if your AdGuard Home is reachable from devices you do not control.
 
 ### Added
 - **Delete old data of an unclassified device** on its device page. Data that Aluco stored before 0.9.0 about a device that is not classified is hidden and would come back on classification; the page now shows how much there is and a "Delete old data" button. It deletes the same as classifying the device as a company device – domains, behaviour incidents and their AI assessments, timeline entries, DNS statistics and laptop agent reports – but keeps the trust level, the "new device" incident and a registered laptop agent.
