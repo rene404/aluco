@@ -23,7 +23,7 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from typing import Any
 
-from aluco.config import AgentSettings
+from aluco.config import NO_NAME, NO_PROCESS, PROCESS_GONE, AgentSettings
 from aluco.i18n import _
 from aluco.incidents import IncidentService
 from aluco.model import (
@@ -82,7 +82,7 @@ def hash_token(token: str) -> str:
 
 
 def agent_version(raw: Any) -> str | None:
-    """Versionsangabe des Agents ("3"), bereinigt; fehlt sie, ``None``."""
+    """Versionsangabe des Agents ("4"), bereinigt; fehlt sie, ``None``."""
     value = raw.get("agent_version") if isinstance(raw, dict) else None
     if not isinstance(value, str | int):
         return None
@@ -142,7 +142,9 @@ def ports(report: dict[str, list[dict[str, str]]]) -> dict[str, dict[str, str]]:
         if not r.get("port") or r.get("port") == "0" or _is_loopback(r.get("address", "")):
             continue
         proto = PROTOCOLS.get(r.get("protocol", ""), r.get("protocol", "?"))
-        program = r.get("name") or _short(r.get("path", "")) or "unbekannt"
+        pid = r.get("pid", "")
+        no_process = not r.get("name") and _no_process(pid)
+        program = r.get("name") or _short(r.get("path", "")) or _missing_program(pid)
         port = r["port"]
         if port.isdigit() and int(port) >= DYNAMIC_PORTS:
             # Zufällige Ports (Browser, AirPlay …) pro Programm zusammenfassen – sonst wäre
@@ -154,8 +156,21 @@ def ports(report: dict[str, list[dict[str, str]]]) -> dict[str, dict[str, str]]:
             "program": program,
             "path": _short(r.get("path", "")),
             "address": r.get("address", ""),
+            **({"no_process": "true"} if no_process else {}),
         }
     return out
+
+
+def _no_process(pid: str) -> bool:
+    """Prozess-ID 0 oder -1: Der Socket gehört keinem Prozess (z. B. dem macOS-Kern)."""
+    return pid.lstrip("-").isdigit() and int(pid) <= 0
+
+
+def _missing_program(pid: str) -> str:
+    """Platzhalter, wenn osquery den Prozess nicht kennt (#88)."""
+    if not pid:
+        return NO_NAME  # Agent vor Version 4: keine Prozess-ID im Bericht
+    return NO_PROCESS if _no_process(pid) else PROCESS_GONE
 
 
 def autostart(report: dict[str, list[dict[str, str]]]) -> dict[str, dict[str, str]]:
@@ -283,11 +298,10 @@ def quiet_port(data: dict[str, str], settings: AgentSettings, sip_on: bool | Non
     program = " ".join(data["program"].split()).casefold()
     if key in settings.port_allow or program in settings.port_allow:
         return True
-    return (
-        sip_on is True
-        and data["port"] == "dynamisch"
-        and data.get("path", "").startswith(SYSTEM_PATHS)
-    )
+    # Zufallsport eines Systemprogramms oder ohne Prozess (Kern-Socket, #88): Mit SIP kann
+    # dort kein Programm des Benutzers liegen – ein solches hätte Pfad und Prozess-ID.
+    system = data.get("path", "").startswith(SYSTEM_PATHS) or data.get("no_process") == "true"
+    return sip_on is True and data["port"] == "dynamisch" and system
 
 
 def process_report(
