@@ -124,6 +124,18 @@ EN: dict[str, str] = {
     "Laptop: Fern-Anmeldung": "Laptop: remote login",
     "Laptop: viel Upload": "Laptop: large upload",
     "Keine DNS-Anfragen mehr": "No more DNS queries",
+    "Laptop: DNS an AdGuard vorbei": "Laptop: DNS past AdGuard",
+    "DNS an AdGuard vorbei": "DNS past AdGuard",
+    "{label}: {program} umgeht AdGuard ({kind} zu {remote})": (
+        "{label}: {program} bypasses AdGuard ({kind} to {remote})"
+    ),
+    "{program} hat Namen über {kind} bei {remote} aufgelöst – nicht über AdGuard": (
+        "{program} resolved names via {kind} at {remote} – not through AdGuard"
+    ),
+    "Domain-Regeln greifen für diese Anfragen nicht. Häufig: DNS über HTTPS im Browser, VPN oder eigener DNS-Server – prüfen, ob das gewollt ist": (
+        "Domain rules do not apply to these queries. Common causes: DNS over HTTPS in the "
+        "browser, a VPN or a custom DNS server – check whether this is intended"
+    ),
     "{label} fragt seit {hours} Stunden nicht mehr über AdGuard an": (
         "{label} has not queried AdGuard for {hours} hours"
     ),

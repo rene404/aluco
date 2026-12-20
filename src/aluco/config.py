@@ -24,8 +24,8 @@ class ConfigError(ValueError):
 Network = ipaddress.IPv4Network | ipaddress.IPv6Network
 
 
-def parse_networks(raw: str | None) -> tuple[Network, ...]:
-    """``ALUCO_EXCLUDE_NETS``: Netze in CIDR-Schreibweise, durch Komma getrennt."""
+def parse_networks(raw: str | None, name: str = "ALUCO_EXCLUDE_NETS") -> tuple[Network, ...]:
+    """Netze in CIDR-Schreibweise, durch Komma getrennt (``name`` für die Fehlermeldung)."""
     nets: list[Network] = []
     for item in (raw or "").split(","):
         if not item.strip():
@@ -33,7 +33,7 @@ def parse_networks(raw: str | None) -> tuple[Network, ...]:
         try:
             nets.append(ipaddress.ip_network(item.strip(), strict=False))
         except ValueError as exc:
-            raise ConfigError(f"ALUCO_EXCLUDE_NETS: {item.strip()!r} ist kein Netz") from exc
+            raise ConfigError(f"{name}: {item.strip()!r} ist kein Netz") from exc
     return tuple(nets)
 
 
@@ -131,6 +131,8 @@ class AgentSettings:
     upload_mb: int = DEFAULT_AGENT_UPLOAD_MB
     # Programme, deren Upload nie gemeldet wird
     upload_allow: frozenset[str] = frozenset()
+    # #82: weitere DNS-über-HTTPS-Server (Netze), zusätzlich zur eingebauten Liste
+    doh_extra: tuple[Network, ...] = ()
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "port_allow", frozenset(map(_allow_entry, self.port_allow)))
@@ -170,6 +172,7 @@ def agent_settings_from_env(env: Mapping[str, str] | None = None) -> AgentSettin
         traffic=traffic,
         upload_mb=upload_mb,
         upload_allow=upload_allow,
+        doh_extra=parse_networks(e.get("ALUCO_AGENT_DOH_EXTRA", ""), "ALUCO_AGENT_DOH_EXTRA"),
     )
 
 

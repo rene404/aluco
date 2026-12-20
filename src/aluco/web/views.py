@@ -374,6 +374,21 @@ def explain(incident: Incident) -> list[str]:
             if d.get("blocked") != "true"
             else _("AdGuard hat die Anfrage bereits blockiert")
         )
+    elif incident.rule == "agent_dns_bypass":
+        facts.append(
+            _(
+                "{program} hat Namen über {kind} bei {remote} aufgelöst – nicht über AdGuard",
+                program=d.get("program", "?"),
+                kind=d.get("kind", "?"),
+                remote=d.get("remote", "?"),
+            )
+        )
+        facts.append(
+            _(
+                "Domain-Regeln greifen für diese Anfragen nicht. Häufig: DNS über HTTPS im "
+                "Browser, VPN oder eigener DNS-Server – prüfen, ob das gewollt ist"
+            )
+        )
     elif incident.rule == "dns_silent":
         facts.append(
             _(

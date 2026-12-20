@@ -105,7 +105,8 @@ RULE_HOLDS_BEHAVIOUR: dict[str, bool] = {
     "agent_login": True,
     "agent_posture": True,
     "agent_upload": True,
-    "dns_silent": True,  # verrät, ob und wann ein Gerät DNS nutzt
+    "dns_silent": True,
+    "agent_dns_bypass": True,  # verrät, ob und wann ein Gerät DNS nutzt
 }
 BEHAVIOUR_RULES = frozenset(r for r, holds in RULE_HOLDS_BEHAVIOUR.items() if holds)
 
