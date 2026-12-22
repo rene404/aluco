@@ -189,7 +189,7 @@ def create_app(
 ) -> Starlette:
     """``assessor``/``blocker``: für Tests; sonst aus der Konfiguration erzeugt."""
     i18n.set_language(cfg.language)
-    if blocker is None and cfg.firewall.enabled:
+    if blocker is None and cfg.firewall.can_write:  # ohne ALUCO_FIREWALL_WRITE nur lesen
         from aluco.runner import build_firewall
 
         blocker = build_firewall(cfg.firewall)

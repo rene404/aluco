@@ -431,6 +431,11 @@ def build_runner(cfg: Config, store: Store) -> Runner:
     firewall = build_firewall(cfg.firewall)
     if firewall is not None and cfg.firewall.arp:
         device_sources.append(firewall)
+    if firewall is not None and not cfg.firewall.can_write:
+        log.warning(
+            "OPNsense: nur lesen – Aluco sperrt und gibt nichts frei und gleicht keine Sperren ab "
+            "(ALUCO_FIREWALL_WRITE=true schaltet das ein)"
+        )
     if cfg.adguard_url:
         client = HttpJsonClient(cfg.adguard_url, cfg.adguard_user, cfg.adguard_password)
         dns_sources.append(AdGuardHome(client))
@@ -479,7 +484,7 @@ def build_runner(cfg: Config, store: Store) -> Runner:
         ),
         engine=Engine(store, dns_rules=dns_rules),
         disk_path=cfg.db_path.parent,
-        blocker=firewall,
+        blocker=firewall if cfg.firewall.can_write else None,
         source_alert_after=timedelta(minutes=cfg.source_alert_minutes),
         exclude_nets=cfg.exclude_nets,
         dns_silent_after=(timedelta(hours=cfg.dns_silent_hours) if cfg.dns_silent_hours else None),

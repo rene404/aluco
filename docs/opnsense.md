@@ -25,9 +25,14 @@ OPNSENSE_API_SECRET=…
 OPNSENSE_CERT_SHA256=AB:CD:…        # or OPNSENSE_CA_FILE=/path/ca.pem
 OPNSENSE_ALIAS=aluco_quarantine
 OPNSENSE_ARP=true                   # ARP table as device source
+ALUCO_FIREWALL_WRITE=false          # true: Aluco may add and remove entries in the alias
 ```
 
-Then `docker compose up -d aluco aluco-web`. In the dashboard, **Disconnect** becomes active (with confirmation); disconnected devices show **Release** in the device detail.
+Then `docker compose up -d aluco aluco-web`.
+
+**Writing to the firewall is off by default.** With only the `OPNSENSE_*` settings, Aluco reads the ARP table and nothing else: it adds no entry to the alias, removes none, and does not check its blocks against the alias on each run. **Disconnect** and **Release** stay disabled in the dashboard, and the runner logs a warning at start. Set `ALUCO_FIREWALL_WRITE=true` only after you have checked the effect in a test network you are authorised to change (see *What the tests cover* below). Then **Disconnect** becomes active (with confirmation), disconnected devices show **Release** in the device detail, and every run checks the blocks against the alias. A value other than `true`/`false` (or `1`/`0`, `yes`/`no`) stops the start.
+
+While writing is off, blocks that already exist stay in the alias untouched. Remove them in OPNsense if needed (*Firewall → Diagnostics → Aliases*, alias `aluco_quarantine`).
 
 ## Behavior
 
@@ -41,7 +46,7 @@ Then `docker compose up -d aluco aluco-web`. In the dashboard, **Disconnect** be
 - **Protection and blocks:** a disconnected device cannot be put on the protection list or marked as company device (dashboard and CLI refuse: "release first"; the dashboard then saves nothing from the form). Devices that are already both (from older versions) are reported, and their block is not moved to a new IP.
 - **Duplicate entries:** When an IP is added again, OPNsense may store it twice in the configuration, but removes only one entry when deleting. Aluco therefore only adds an IP that is not blocked yet, and when releasing it keeps deleting until the IP is also gone from the saved configuration – otherwise the device would be blocked again after the next firewall reload.
 - **TLS:** Aluco aborts before sending credentials if the certificate does not match the fingerprint.
-- The API key is used by the runner (ARP) and the dashboard (disconnect/release) – with the privileges above it can only set entries in alias tables, read aliases and read the ARP table; it cannot create rules or aliases. OPNsense does not allow restricting it to the one alias: the privilege applies to the entries of all alias tables.
+- The API key is used by the runner (ARP; with `ALUCO_FIREWALL_WRITE=true` also checking the blocks) and the dashboard (disconnect/release, only with `ALUCO_FIREWALL_WRITE=true`) – with the privileges above it can only set entries in alias tables, read aliases and read the ARP table; it cannot create rules or aliases. OPNsense does not allow restricting it to the one alias: the privilege applies to the entries of all alias tables.
 
 ## What the tests cover
 
