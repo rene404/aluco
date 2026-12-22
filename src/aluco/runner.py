@@ -436,6 +436,14 @@ def build_runner(cfg: Config, store: Store) -> Runner:
             "OPNsense: nur lesen – Aluco sperrt und gibt nichts frei und gleicht keine Sperren ab "
             "(ALUCO_FIREWALL_WRITE=true schaltet das ein)"
         )
+    if not cfg.firewall.can_write and (blocks := store.blocks()):
+        # Ohne Abgleich bemerkt Aluco nicht, wenn ein anderes Gerät eine gesperrte IP bekommt.
+        log.error(
+            "%d Sperre(n) in der Datenbank werden nicht abgeglichen: Bekommt ein anderes Gerät "
+            "eine gesperrte IP, bleibt es ohne Meldung offline. ALUCO_FIREWALL_WRITE=true setzen "
+            "oder die Sperren freigeben.",
+            len(blocks),
+        )
     if cfg.adguard_url:
         client = HttpJsonClient(cfg.adguard_url, cfg.adguard_user, cfg.adguard_password)
         dns_sources.append(AdGuardHome(client))

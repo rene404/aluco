@@ -214,7 +214,9 @@ def _firewall_write(raw: str | None) -> bool:
         return True
     if value in {"0", "false", "no"}:
         return False
-    raise ConfigError(f"ALUCO_FIREWALL_WRITE muss true oder false sein, nicht {raw!r}")
+    raise ConfigError(
+        f"ALUCO_FIREWALL_WRITE muss true oder false sein (auch 1/0, yes/no), nicht {raw!r}"
+    )
 
 
 def db_path_from_env(env: Mapping[str, str] | None = None) -> Path:
