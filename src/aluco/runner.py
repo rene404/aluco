@@ -440,9 +440,12 @@ def build_runner(cfg: Config, store: Store) -> Runner:
         # Ohne Abgleich bemerkt Aluco nicht, wenn ein anderes Gerät eine gesperrte IP bekommt.
         log.error(
             "%d Sperre(n) in der Datenbank werden nicht abgeglichen: Bekommt ein anderes Gerät "
-            "eine gesperrte IP, bleibt es ohne Meldung offline. ALUCO_FIREWALL_WRITE=true setzen "
-            "oder die Sperren freigeben.",
+            "eine gesperrte IP, bleibt es ohne Meldung offline. %s setzen und die Sperren "
+            "freigeben.",
             len(blocks),
+            "ALUCO_FIREWALL_WRITE=true"
+            if cfg.firewall.enabled
+            else "OPNSENSE_* und ALUCO_FIREWALL_WRITE=true",
         )
     if cfg.adguard_url:
         client = HttpJsonClient(cfg.adguard_url, cfg.adguard_user, cfg.adguard_password)

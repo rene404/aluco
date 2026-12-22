@@ -5,6 +5,7 @@ from __future__ import annotations
 import datetime as dt
 import hashlib
 import json
+import logging
 import ssl
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -526,7 +527,12 @@ def test_runner_without_write_never_calls_the_firewall_and_warns_about_blocks(
     env = FW_ENV | {"OPNSENSE_ARP": "false"}
     with caplog.at_level("WARNING", logger="aluco.runner"):
         runner = build_runner(_offline(env), store)
-    assert "1 Sperre(n)" in caplog.text and "ALUCO_FIREWALL_WRITE" in caplog.text
+    errors = [r.getMessage() for r in caplog.records if r.levelno == logging.ERROR]
+    assert len(errors) == 1 and "1 Sperre(n)" in errors[0]
+    assert "ALUCO_FIREWALL_WRITE=true setzen" in errors[0]
+    assert any(
+        r.levelno == logging.WARNING and "nur lesen" in r.getMessage() for r in caplog.records
+    )
 
     runner.run_once(now=T0)
     assert fake.calls == [] and fake.ips == {IP_A}  # weder gelesen noch geschrieben
@@ -536,7 +542,21 @@ def test_runner_without_write_never_calls_the_firewall_and_warns_about_blocks(
     env |= {"ALUCO_FIREWALL_WRITE": "true"}
     build_runner(_offline(env), store).run_once(now=T0)
     assert "blocked" in fake.calls  # mit Freigabe läuft der Abgleich
-    assert "Sperre(n)" not in caplog.text
+    assert "Sperre(n)" not in caplog.text and "nur lesen" not in caplog.text
+    store.close()
+
+
+def test_blocks_without_any_firewall_name_both_settings(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    from aluco.runner import build_runner
+
+    store = Store(tmp_path / "a.db")
+    disconnect(store, FakeBlocker(), _incident_for(store))  # Firewall später aus der .env entfernt
+    with caplog.at_level("WARNING", logger="aluco.runner"):
+        build_runner(_offline({}), store)
+    errors = [r.getMessage() for r in caplog.records if r.levelno == logging.ERROR]
+    assert len(errors) == 1 and "OPNSENSE_* und ALUCO_FIREWALL_WRITE=true" in errors[0]
     store.close()
 
 
