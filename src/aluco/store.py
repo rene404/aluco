@@ -29,7 +29,7 @@ from aluco.model import (
 )
 from aluco.policy import DNS_TRUST, NO_BEHAVIOUR
 
-SCHEMA_VERSION = 13
+SCHEMA_VERSION = 14
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS devices (
@@ -279,10 +279,17 @@ ALTER TABLE devices ADD COLUMN last_ip_at TEXT;
 CREATE INDEX IF NOT EXISTS devices_last_ip ON devices(last_ip) WHERE last_ip IS NOT NULL;
 """
 
+# v14: Während eine Sperre ihrem Gerät auf eine neue Adresse folgt, stehen zwei Adressen im
+# Alias. ``other_ip`` ist die zweite, bis sie nachweislich entfernt ist. Nur neue Spalten.
+_SCHEMA_V14 = """
+ALTER TABLE blocks ADD COLUMN other_ip TEXT;
+ALTER TABLE blocks ADD COLUMN other_origin TEXT;
+"""
+
 _MIGRATIONS = {
     1: _SCHEMA, 2: _SCHEMA_V2, 3: _SCHEMA_V3, 4: _SCHEMA_V4, 5: _SCHEMA_V5, 6: _SCHEMA_V6,
     7: _SCHEMA_V7, 8: _SCHEMA_V8, 9: _SCHEMA_V9, 10: _SCHEMA_V10, 11: _SCHEMA_V11,
-    12: _SCHEMA_V12, 13: _SCHEMA_V13,
+    12: _SCHEMA_V12, 13: _SCHEMA_V13, 14: _SCHEMA_V14,
 }  # fmt: skip
 
 
@@ -323,7 +330,7 @@ _HIDE_BEHAVIOUR_EVENTS = f"""NOT (
     AND device_mac IN (SELECT mac FROM devices WHERE trust IN ({_NO_BEHAVIOUR_LIST}))
     AND tag NOT IN ('released', 'block_missing', 'block_protected', 'block_released',
                     'block_conflict', 'release_failed', 'disconnect_undone',
-                    'disconnect_unfinished')
+                    'disconnect_unfinished', 'follow_failed', 'move_unfinished')
     AND NOT EXISTS (
         SELECT 1 FROM incidents i
         WHERE i.device_mac = events.device_mac
@@ -372,10 +379,11 @@ class Store:
         self._db.execute("BEGIN")
         try:
             yield
+            self._db.execute("COMMIT")
         except BaseException:
-            self._db.execute("ROLLBACK")
+            if self._db.in_transaction:  # auch nach einem gescheiterten COMMIT
+                self._db.execute("ROLLBACK")
             raise
-        self._db.execute("COMMIT")
 
     def _migrate(self) -> None:
         version = self._db.execute("PRAGMA user_version").fetchone()[0]
@@ -1097,14 +1105,49 @@ class Store:
         incident_id: int | None,
         origin: BlockOrigin,
         state: BlockState,
+        other_ip: str | None = None,
+        other_origin: BlockOrigin | None = None,
     ) -> None:
         """Vermerk vollständig setzen; ein bestehender Vermerk des Geräts wird ersetzt."""
         self._db.execute(
-            "INSERT INTO blocks (device_mac, ip, blocked_at, incident_id, origin, state) "
-            "VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(device_mac) DO UPDATE SET "
-            "ip = excluded.ip, blocked_at = excluded.blocked_at, "
-            "incident_id = excluded.incident_id, origin = excluded.origin, state = excluded.state",
-            (mac, ip, _ts(at), incident_id, origin.value, state.value),
+            "INSERT OR REPLACE INTO blocks (device_mac, ip, blocked_at, incident_id, origin, "
+            "state, other_ip, other_origin) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                mac,
+                ip,
+                _ts(at),
+                incident_id,
+                origin.value,
+                state.value,
+                other_ip,
+                other_origin.value if other_origin else None,
+            ),
+        )
+
+    def swap_block(self, old: dict[str, Any], new: dict[str, Any]) -> bool:
+        """Vermerk ändern, wenn er noch so aussieht wie ``old``. False: Ein anderer Ablauf
+        hat ihn inzwischen geändert oder gelöscht."""
+        other_origin = new["other_origin"]
+        return (
+            self._db.execute(
+                "UPDATE blocks SET ip = ?, blocked_at = ?, origin = ?, state = ?, other_ip = ?, "
+                "other_origin = ? WHERE device_mac = ? AND ip = ? AND blocked_at = ? "
+                "AND state = ? AND other_ip IS ?",
+                (
+                    new["ip"],
+                    _ts(new["blocked_at"]),
+                    new["origin"].value,
+                    new["state"].value,
+                    new["other_ip"],
+                    other_origin.value if other_origin else None,
+                    old["device_mac"],
+                    old["ip"],
+                    _ts(old["blocked_at"]),
+                    old["state"].value,
+                    old["other_ip"],
+                ),
+            ).rowcount
+            == 1
         )
 
     def confirm_block(self, mac: str, ip: str, at: datetime) -> bool:
@@ -1114,25 +1157,6 @@ class Store:
                 "UPDATE blocks SET state = ? "
                 "WHERE device_mac = ? AND ip = ? AND blocked_at = ? AND state = ?",
                 (BlockState.ACTIVE.value, mac, ip, _ts(at), BlockState.PENDING.value),
-            ).rowcount
-            == 1
-        )
-
-    def claim_block(
-        self,
-        mac: str,
-        ip: str,
-        at: datetime,
-        now: datetime,
-        state: BlockState = BlockState.PENDING,
-    ) -> bool:
-        """Vermerk zum Aufräumen übernehmen: Er gilt als unfertig, die Wartezeit beginnt neu,
-        und andere lassen ihn so lange in Ruhe. False: Er ist inzwischen weg oder ein anderer."""
-        return (
-            self._db.execute(
-                "UPDATE blocks SET blocked_at = ?, state = ? "
-                "WHERE device_mac = ? AND ip = ? AND blocked_at = ? AND state = ?",
-                (_ts(now), BlockState.PENDING.value, mac, ip, _ts(at), state.value),
             ).rowcount
             == 1
         )
@@ -1153,16 +1177,18 @@ class Store:
     def set_block_state(self, mac: str, state: BlockState) -> None:
         """Zustand einer bestehenden Sperre; ein unfertiger Vermerk bleibt unfertig."""
         self._db.execute(
-            "UPDATE blocks SET state = ? WHERE device_mac = ? AND state != ?",
-            (state.value, mac, BlockState.PENDING.value),
+            "UPDATE blocks SET state = ? WHERE device_mac = ? AND state NOT IN (?, ?)",
+            (state.value, mac, BlockState.PENDING.value, BlockState.MOVING.value),
         )
 
-    def delete_block(self, mac: str, ip: str, at: datetime) -> bool:
-        """Genau diesen Vermerk löschen. False: Er ist inzwischen weg oder ein anderer."""
+    def delete_block(self, mac: str, ip: str, at: datetime, other_ip: str | None = None) -> bool:
+        """Genau diesen Vermerk löschen. False: Er ist inzwischen weg oder ein anderer, oder
+        er nennt eine zweite Adresse, die der Aufrufer nicht kennt."""
         return (
             self._db.execute(
-                "DELETE FROM blocks WHERE device_mac = ? AND ip = ? AND blocked_at = ?",
-                (mac, ip, _ts(at)),
+                "DELETE FROM blocks WHERE device_mac = ? AND ip = ? AND blocked_at = ? "
+                "AND other_ip IS ?",
+                (mac, ip, _ts(at), other_ip),
             ).rowcount
             == 1
         )
@@ -1276,4 +1302,6 @@ def _block(r: sqlite3.Row) -> dict[str, object]:
         "incident_id": r["incident_id"],
         "origin": BlockOrigin(r["origin"]),
         "state": BlockState(r["state"]),
+        "other_ip": r["other_ip"],
+        "other_origin": BlockOrigin(r["other_origin"]) if r["other_origin"] else None,
     }

@@ -19,7 +19,12 @@ T0 = datetime(2026, 11, 1, 12, 0, tzinfo=UTC)
 
 
 # Rückbau der jüngsten Migrationen für Migrationstests (neueste zuerst).
+UNDO_V14 = (
+    "ALTER TABLE blocks DROP COLUMN other_origin",
+    "ALTER TABLE blocks DROP COLUMN other_ip",
+)
 UNDO_V13 = (
+    *UNDO_V14,
     "DROP INDEX devices_last_ip",
     "ALTER TABLE devices DROP COLUMN last_ip_at",
     "ALTER TABLE devices DROP COLUMN last_ip",

@@ -181,6 +181,9 @@ class Runner:
                     log.info("Sperre aufgehoben, Adresse neu vergeben: %s", change)
                 for title in sync.warnings:
                     log.warning("Quarantäne: %s", title)
+                if sync.failed:
+                    text = _("{n} Sperren ließen sich nicht prüfen", n=sync.failed)
+                    failed("opnsense", AdapterError(text))
                 sender = self._source_sender()
                 if (sync.warnings or sync.released) and sender is not None:
                     # Ohne Gerätenamen – Details stehen in der Chronik (auch bei MINIMAL).

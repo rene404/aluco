@@ -778,14 +778,22 @@ def test_only_the_matching_record_is_claimed_confirmed_or_deleted(store: Store) 
     store.put_block(MAC_A, IP_A, T0, None, BlockOrigin.ALUCO, BlockState.PENDING)
     before = store.block(MAC_A)
     for ip, at in ((IP_B, T0), (IP_A, T0 + MINUTE)):
-        assert not store.claim_block(MAC_A, ip, at, LATER)
         assert not store.confirm_block(MAC_A, ip, at)
         assert not store.delete_block(MAC_A, ip, at)
     store.set_block_state(MAC_A, BlockState.CONFLICT)  # ein unfertiger bleibt unfertig
     assert store.block(MAC_A) == before
-    assert store.claim_block(MAC_A, IP_A, T0, LATER)
+    assert before is not None
+    later = {**before, "blocked_at": LATER}
+    for change in (
+        {"ip": IP_B},
+        {"blocked_at": T0 + MINUTE},
+        {"state": BlockState.ACTIVE},
+        {"other_ip": IP_B},
+    ):
+        assert not store.swap_block({**before, **change}, later), change
+    assert store.block(MAC_A) == before
+    assert store.swap_block(before, later)
     assert store.confirm_block(MAC_A, IP_A, LATER)
-    assert not store.claim_block(MAC_A, IP_A, LATER, LATER)  # nicht mehr unfertig
     assert store.delete_block(MAC_A, IP_A, LATER) and store.block(MAC_A) is None
 
 

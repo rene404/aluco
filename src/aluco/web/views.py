@@ -288,7 +288,13 @@ def event_tone(e: Event) -> str:
         "disconnect_undone",
     ):
         return "sev-medium"
-    if e.tag in ("block_conflict", "release_failed", "disconnect_unfinished"):
+    if e.tag in (
+        "block_conflict",
+        "release_failed",
+        "disconnect_unfinished",
+        "move_unfinished",
+        "follow_failed",
+    ):
         return "sev-high"
         return "sev-medium"
     if e.kind is EventKind.INVENTORY:
