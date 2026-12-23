@@ -484,6 +484,8 @@ def create_app(
         if isinstance(outcome, Response):
             return outcome
         incident, devices, assessments, error = outcome
+        if incident is None:  # während der Bewertung gelöscht oder ausgeblendet
+            return PlainTextResponse(i18n._("Vorfall nicht gefunden"), status_code=404)
         if is_htmx(request):
             return render(
                 request,

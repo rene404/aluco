@@ -23,7 +23,7 @@ from typing import Any, ClassVar, Literal, Protocol
 
 from aluco.i18n import _, get_language
 from aluco.model import Device, Incident, is_local_name, utcnow
-from aluco.policy import Action, allows
+from aluco.policy import Action, allows, may_use
 
 log = logging.getLogger(__name__)
 
@@ -395,9 +395,9 @@ def device_history(store: Any, incident: Incident) -> list[PriorIncident]:
     ]
 
 
-def may_assess(device: Device | None) -> bool:
-    """Vorfälle ohne Gerät ja; sonst nur für Geräte, die für die KI freigegeben sind."""
-    return device is None or allows(device, Action.AI)
+def may_assess(device: Device | None, rule: str) -> bool:
+    """Gerät für die KI freigegeben und Vorfall für seine Einstufung zulässig (``may_use``)?"""
+    return may_use(device, rule) and (device is None or allows(device, Action.AI))
 
 
 class ClaudeAssessor:
@@ -682,16 +682,17 @@ def build_assessor(settings: Any) -> Assessor | None:
 def assess_incident(
     store: Any, assessor: Assessor, incident_id: int, now: datetime | None = None
 ) -> Assessment | None:
-    """Vorfall bewerten und speichern. ``None``, wenn das Gerät nicht freigegeben ist
-    (Firmengerät, nicht eingestuft, Gast).
+    """Vorfall bewerten und speichern. ``None``, wenn der Vorfall dieses Geräts nicht für die
+    KI freigegeben ist (``may_assess``).
 
-    Der (langsame) KI-Aufruf läuft ohne offene Transaktion; nur das Speichern schreibt.
+    Der (langsame) KI-Aufruf läuft ohne offene Transaktion. Danach wird erneut geprüft: Ist
+    der Vorfall inzwischen gelöscht oder das Gerät umgestuft, wird die Antwort verworfen.
     """
     incident = store.incident_by_id(incident_id)
     if incident is None:
         raise KeyError(incident_id)
     device = store.device(incident.device_mac) if incident.device_mac else None
-    if not may_assess(device):
+    if not may_assess(device, incident.rule):
         return None
     known: list[str] = []
     if device is not None:
@@ -716,5 +717,12 @@ def assess_incident(
         summary=j.summary,
         reasons=j.reasons,
     )
-    store.save_assessment(assessment)
+    with store.transaction(immediate=True):  # prüfen und speichern unteilbar
+        current = store.incident_by_id(incident_id)
+        if current is None:
+            return None
+        device = store.device(current.device_mac) if current.device_mac else None
+        if not may_assess(device, current.rule):
+            return None
+        store.save_assessment(assessment)
     return assessment

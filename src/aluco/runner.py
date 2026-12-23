@@ -312,7 +312,7 @@ class Runner:
                 self._store.set_ai(incident.id, AiState.SKIPPED)
                 continue
             device = self._store.device(incident.device_mac) if incident.device_mac else None
-            if not may_assess(device):
+            if not may_assess(device, incident.rule):
                 # Seit dem Vormerken herabgestuft oder nie freigegeben: endgültig abhaken,
                 # sonst verbraucht der Eintrag in jedem Lauf das Kontingent.
                 self._store.set_ai(incident.id, AiState.SKIPPED)
