@@ -125,6 +125,7 @@ class BlockOrigin(StrEnum):
 
 class BlockState(StrEnum):
     PENDING = "pending"  # vermerkt, das Trennen ist noch nicht abgeschlossen
+    MOVING = "moving"  # wird gerade auf eine neue Adresse nachgeführt
     ACTIVE = "active"
     CONFLICT = "conflict"  # ein anderes Gerät hält die Adresse, Auflösung nur von Hand
     RELEASE_FAILED = "release_failed"  # Entfernen aus dem Alias ist gescheitert

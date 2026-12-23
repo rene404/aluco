@@ -548,6 +548,22 @@ EN: dict[str, str] = {
     "{label} wieder freigegeben": "{label} released",
     "Gerät ist nicht getrennt": "Device is not disconnected",
     "Trennen nicht abgeschlossen": "Disconnect not completed",
+    "Die Firewall hat zu lange gebraucht – nicht gesperrt": (
+        "The firewall took too long – not blocked"
+    ),
+    "Auch IP {ip} steht nach einem Adresswechsel vielleicht noch im Quarantäne-Alias.": (
+        "IP {ip} may also still be in the quarantine alias after an address change."
+    ),
+    "{label}: Sperre ließ sich nicht nachführen": "{label}: block could not follow the device",
+    "Das Gerät hat jetzt IP {other}, gesperrt ist weiter IP {ip}. Aluco versucht es im nächsten Lauf erneut.": (
+        "The device now has IP {other}, but IP {ip} is still the blocked one. Aluco tries again "
+        "on the next run."
+    ),
+    "{label}: zweite Adresse noch gesperrt": "{label}: second address still blocked",
+    "IP {ip} steht nach einem Adresswechsel noch im Quarantäne-Alias. Aluco versucht im nächsten Lauf erneut, sie zu entfernen.": (
+        "IP {ip} is still in the quarantine alias after an address change. Aluco tries to remove "
+        "it again on the next run."
+    ),
     "Ob IP {ip} in der Firewall gesperrt ist, steht nicht fest.": (
         "It is not certain whether IP {ip} is blocked in the firewall."
     ),

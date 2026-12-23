@@ -11,6 +11,7 @@ import json
 import logging
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
+from time import monotonic
 from typing import Any, Protocol
 
 from aluco.adapters.base import AdapterError
@@ -33,6 +34,10 @@ log = logging.getLogger(__name__)
 # abgebrochen (Prozessende, Firewall weg), und der Abgleich räumt auf. Deutlich länger, als
 # die Firewall-Aufrufe eines Trennens üblicherweise dauern.
 PENDING_GRACE = timedelta(minutes=5)
+# Wer so lange auf die Firewall gewartet hat, sperrt nicht mehr: Der Vermerk könnte verfallen
+# und aufgeräumt sein, bevor der Eintrag wirkt.
+MAX_WAIT = timedelta(minutes=2)
+_IN_PROGRESS = (BlockState.PENDING, BlockState.MOVING)
 
 
 class Blocker(Protocol):
@@ -55,7 +60,7 @@ def disconnect(
     dem Aluco nichts weiß. Scheitert danach etwas, nimmt Aluco den eigenen Eintrag zurück.
     Gelingt auch das nicht, bleibt der Vermerk unfertig stehen, und ``resync`` räumt auf.
     """
-    now = now or utcnow()
+    now, started = now or utcnow(), monotonic()
     incident = store.incident_by_id(incident_id)
     if incident is None:
         raise KeyError(incident_id)
@@ -72,11 +77,11 @@ def disconnect(
     active, effective = blocker.listed(), blocker.blocked()
     with store.transaction():
         previous = store.block(device.mac)
-        _check_recorded(store, device, previous, active, now)
+        _check_recorded(store, device, previous, active, effective, now)
         # Schon getrennt, gleiche Adresse: nur der Vorfall ändert sich, die Sperre nicht.
         blocked = (
             previous is not None
-            and previous["state"] is not BlockState.PENDING
+            and previous["state"] not in _IN_PROGRESS
             and previous["ip"] == device.ip
             and device.ip in effective
         )
@@ -96,6 +101,9 @@ def disconnect(
                     store.set_block_origin(device.mac, device.ip, now, origin)
             # Stand sie schon da, stammt der Eintrag nicht von diesem Aufruf: nicht zurücknehmen.
             called = device.ip not in present
+            if monotonic() - started > MAX_WAIT.total_seconds():
+                called = False
+                raise QuarantineError(_too_slow())
             blocker.block(device.ip)
         with store.transaction():
             unchanged = (
@@ -135,38 +143,56 @@ def disconnect(
     return updated
 
 
+def _too_slow() -> str:
+    return _("Die Firewall hat zu lange gebraucht – nicht gesperrt")
+
+
+def _recorded_for(store: Any, ip: str, mac: str) -> str | None:
+    """Name eines anderen Geräts, dessen Vermerk diese Adresse nennt."""
+    for other, block in store.blocks().items():
+        if other != mac and ip in (block["ip"], block["other_ip"]):
+            device = store.device(other)
+            return device.label if device else str(other)
+    return None
+
+
 def _check_recorded(
-    store: Any, device: Device, previous: dict[str, Any] | None, active: set[str], now: datetime
+    store: Any,
+    device: Device,
+    previous: dict[str, Any] | None,
+    active: set[str],
+    effective: set[str],
+    now: datetime,
 ) -> None:
     """Höchstens ein Vermerk je Gerät und je Adresse – sonst ginge einer von beiden verloren."""
     if previous is not None:
-        if previous["state"] is BlockState.PENDING and now - previous["blocked_at"] < PENDING_GRACE:
+        if previous["state"] in _IN_PROGRESS and now - previous["blocked_at"] < PENDING_GRACE:
             raise TransitionError(
                 _(
                     "{label} wird gerade getrennt – in einigen Minuten erneut versuchen",
                     label=device.label,
                 )
             )
-        if previous["ip"] != device.ip and previous["ip"] in active:
+        same = previous["ip"] == device.ip
+        old = previous["ip"] if not same and previous["ip"] in active else previous["other_ip"]
+        if old in active and not (same and device.ip in effective):
             raise TransitionError(
                 _(
                     "{label} ist schon mit der Adresse {ip} getrennt – erst freigeben, "
                     "dann neu trennen",
                     label=device.label,
-                    ip=previous["ip"],
+                    ip=old,
                 )
             )
-    for mac, block in store.blocks().items():
-        if mac != device.mac and block["ip"] == device.ip:
-            other = store.device(mac)
-            raise TransitionError(
-                _(
-                    "Für die Adresse {ip} besteht noch eine Sperre von {other} – "
-                    "erst dort freigeben",
-                    ip=device.ip,
-                    other=other.label if other else mac,
-                )
+    other = _recorded_for(store, str(device.ip), device.mac)
+    if other is not None:
+        raise TransitionError(
+            _(
+                "Für die Adresse {ip} besteht noch eine Sperre von {other} – erst dort freigeben",
+                ip=device.ip,
+                other=other,
             )
+        )
 
 
 def _origin(previous: dict[str, Any] | None, ip: str, active: set[str]) -> BlockOrigin:
@@ -204,7 +230,9 @@ def _undo(
         if (
             store.delete_block(mac, ip, at)
             and previous is not None
-            and all(b["ip"] != previous["ip"] for b in store.blocks().values())
+            and not any(
+                _recorded_for(store, a, mac) for a in (previous["ip"], previous["other_ip"]) if a
+            )
         ):
             store.put_block(
                 mac,
@@ -213,6 +241,8 @@ def _undo(
                 previous["incident_id"],
                 previous["origin"],
                 previous["state"],
+                previous["other_ip"],
+                previous["other_origin"],
             )
 
 
@@ -225,8 +255,8 @@ def release(store: Any, blocker: Blocker, mac: str, now: datetime | None = None)
     ip, at = str(block["ip"]), block["blocked_at"]
     device = store.device(mac)
     label = device.label if device else mac
-    if block["state"] is BlockState.PENDING:
-        if now - at < PENDING_GRACE or not store.claim_block(mac, ip, at, now):
+    if block["state"] in _IN_PROGRESS:
+        if now - at < PENDING_GRACE or not store.claim_block(mac, ip, at, now, block["state"]):
             raise QuarantineError(
                 _(
                     "{label} wird gerade getrennt oder aufgeräumt – in einigen Minuten erneut "
@@ -235,11 +265,22 @@ def release(store: Any, blocker: Blocker, mac: str, now: datetime | None = None)
                 )
             )
         at = now
-    blocker.unblock(ip)
-    if ip in blocker.listed():
-        raise QuarantineError(_("IP {ip} steht nach dem Entfernen noch im Quarantäne-Alias", ip=ip))
+    # Nach einem unterbrochenen Adresswechsel stehen zwei eigene Adressen im Alias.
+    addresses = [ip]
+    if block["other_ip"] and block["other_origin"] is BlockOrigin.ALUCO:
+        addresses.append(block["other_ip"])
+    for address in addresses:
+        blocker.unblock(address)
+    left = blocker.listed().intersection(addresses)
+    if left:
+        raise QuarantineError(
+            _(
+                "IP {ip} steht nach dem Entfernen noch im Quarantäne-Alias",
+                ip=", ".join(sorted(left)),
+            )
+        )
     with store.transaction():
-        if not store.delete_block(mac, ip, at):
+        if not store.delete_block(mac, ip, at, block["other_ip"]):
             raise QuarantineError(
                 _(
                     "Die Sperre von {label} hat sich währenddessen geändert – Seite neu laden",
@@ -286,12 +327,14 @@ def resync(store: Any, blocker: Blocker, now: datetime | None = None) -> SyncRes
       gemeldet und die Sperre nicht übertragen.
     - Hat das gesperrte Gerät eine neue Adresse, wird die Sperre nachgeführt – nur bei eigener
       Sperre und wenn das Gerät auch jetzt getrennt werden dürfte (``disconnect_refusal``).
+      Bis die alte Adresse nachweislich entfernt ist, nennt der Vermerk beide. Bleibt eine
+      zurück, entfernt Aluco sie im nächsten Lauf, bevor die Sperre erneut folgt.
 
     Jede Abweichung wird einmal gemeldet (Chronik + Push), bis sie verschwunden ist. Ein
     wiederholter Lauf nach einem Teilfehler findet den Zwischenstand vor und ruft nichts
-    doppelt auf.
+    doppelt auf. Ein Fehler bei einer Sperre hält die anderen nicht auf.
     """
-    now = now or utcnow()
+    now, started = now or utcnow(), monotonic()
     result = SyncResult()
     blocks = store.blocks()
     try:
@@ -301,96 +344,220 @@ def resync(store: Any, blocker: Blocker, now: datetime | None = None) -> SyncRes
     current: dict[str, str] = {}
     active = blocker.blocked() if blocks else set()
 
-    def flag(mac: str, label: str, ip: str, kind: str, detail: str = "") -> None:
-        current[mac] = kind
-        if reported.get(mac) != kind:
+    def clock() -> datetime:
+        """Jetzt – ein langer Lauf übernähme Vermerke sonst mit einer veralteten Zeit."""
+        return now + timedelta(seconds=monotonic() - started)
+
+    def flag(mac: str, label: str, ip: str, kind: str, detail: str = "", key: str = "") -> None:
+        key = key or mac
+        current[key] = kind
+        if reported.get(key) != kind:
             result.warnings.append(_report(store, mac, label, ip, kind, detail, now))
 
-    for mac, block in blocks.items():
+    def keep(mac: str) -> None:
+        """Frühere Meldungen behalten: Dieser Vermerk ist noch nicht (neu) geprüft."""
+        for key in (mac, _other_key(mac)):
+            if key in reported:
+                current.setdefault(key, reported[key])
+
+    def urgent_for(ip: str) -> str:
+        """Name des heutigen Inhabers; ein geschützter macht die Meldung dringend."""
+        holder = store.device_by_ip(ip)
+        if holder is None:
+            return str(_("ein anderes Gerät"))
+        if not holder.can_disconnect:
+            result.urgent = True
+        return str(holder.label)
+
+    def check(mac: str, block: dict[str, Any]) -> None:
         device = store.device(mac)
         ip = str(block["ip"])
         label = device.label if device else mac
+        if block["state"] in _IN_PROGRESS and clock() - block["blocked_at"] < PENDING_GRACE:
+            keep(mac)  # wird gerade getrennt, nachgeführt oder aufgeräumt
+            return
+        if block["other_ip"] is not None or block["state"] is BlockState.MOVING:
+            left = block["other_ip"]
+            cleaned = _remove_other(store, blocker, block, clock())
+            if cleaned is None:
+                keep(mac)
+                return
+            block = cleaned
+            if block["other_ip"] is not None:
+                flag(mac, label, left, "move_unfinished", urgent_for(left), _other_key(mac))
+        stuck = block["other_ip"] is not None
         if block["state"] is BlockState.PENDING:
             # Vor dem Firewall-Aufruf übernehmen: Ein neues Trennen oder Freigeben wartet dann.
-            if now - block["blocked_at"] < PENDING_GRACE or not store.claim_block(
-                mac, ip, block["blocked_at"], now
-            ):
-                if reported.get(mac) == "disconnect_unfinished":
-                    current[mac] = "disconnect_unfinished"  # schon gemeldet, Wartezeit läuft
-                continue
-            holder = store.device_by_ip(ip)
-            if ip in active and holder is not None and not holder.can_disconnect:
-                result.urgent = True
+            claimed = {**block, "blocked_at": clock()}
+            if stuck or not store.swap_block(block, claimed):
+                keep(mac)
+                return
+            if ip in active:
+                urgent_for(ip)
             own = block["origin"] is BlockOrigin.ALUCO
             if own and not _remove(blocker, ip):
                 flag(mac, label, ip, "disconnect_unfinished")
-                continue
+                return
             with store.transaction():
-                deleted = store.delete_block(mac, ip, now)
+                deleted = store.delete_block(mac, ip, claimed["blocked_at"])
             if deleted:
                 foreign = "foreign" if ip in active and not own else ""
                 result.warnings.append(
                     _report(store, mac, label, ip, "disconnect_undone", foreign, now)
                 )
-            continue
+            return
         if ip not in active:
-            if block["state"] is BlockState.RELEASE_FAILED:
-                # Nicht mehr wirksam, aber vielleicht noch gespeichert. Erst übernehmen: Ein
-                # neues Trennen desselben Geräts wartet dann und verliert seine Sperre nicht.
-                at = block["blocked_at"]
-                if not store.claim_block(mac, ip, at, now, BlockState.RELEASE_FAILED):
-                    continue
-                if not _remove(blocker, ip):
-                    with store.transaction():
-                        if store.delete_block(mac, ip, now):
-                            store.put_block(
-                                mac, ip, at, block["incident_id"], block["origin"], block["state"]
-                            )
-                    holder = store.device_by_ip(ip)
-                    other = holder.label if holder else _("ein anderes Gerät")
-                    flag(mac, label, ip, "release_failed", other)
-                elif _forget(store, {**block, "blocked_at": now}, label, now):
-                    result.released.append(f"{label}: {ip}")
-            else:
+            if block["state"] is not BlockState.RELEASE_FAILED:
                 flag(mac, label, ip, "block_missing")
-            continue
+                return
+            if stuck:
+                return  # erst muss auch die zweite Adresse weg sein
+            # Nicht mehr wirksam, aber vielleicht noch gespeichert. Erst übernehmen: Ein
+            # neues Trennen desselben Geräts wartet dann und verliert seine Sperre nicht.
+            claimed = {**block, "blocked_at": clock(), "state": BlockState.PENDING}
+            if not store.swap_block(block, claimed):
+                return
+            if not _remove(blocker, ip):
+                store.swap_block(claimed, block)
+                flag(mac, label, ip, "release_failed", urgent_for(ip))
+            elif _forget(store, claimed, label, now):
+                result.released.append(f"{label}: {ip}")
+            return
         holder = store.device_by_ip(ip)
         if holder is not None and holder.mac != mac:
-            if not holder.can_disconnect:
-                result.urgent = True
+            urgent_for(ip)
             if block["origin"] is not BlockOrigin.ALUCO:
                 if block["state"] is not BlockState.CONFLICT:
                     with store.transaction():
                         store.set_block_state(mac, BlockState.CONFLICT)
                 flag(mac, label, ip, "block_conflict", holder.label)
-                continue
-            if _release_own(store, blocker, mac, ip):
-                if _forget(store, block, label, now, holder.label):
-                    result.released.append(f"{label}: {ip}")
-            else:
-                result.urgent = result.urgent or not holder.can_disconnect
+            elif not _release_own(store, blocker, mac, ip):
                 flag(mac, label, ip, "release_failed", holder.label)
-            continue
+            elif stuck:  # die zweite Adresse steht noch: den Vermerk nicht vergessen
+                store.swap_block(block, {**block, "state": BlockState.RELEASE_FAILED})
+            elif _forget(store, block, label, now, holder.label):
+                result.released.append(f"{label}: {ip}")
+            return
         if block["state"] is not BlockState.ACTIVE:
             with store.transaction():  # Konflikt vorbei: Adresse wieder beim gesperrten Gerät
                 store.set_block_state(mac, BlockState.ACTIVE)
+            block = {**block, "state": BlockState.ACTIVE}
         if device is not None and not device.can_disconnect:
             result.urgent = True
             flag(mac, label, ip, "block_protected")
-            continue
-        if device is None or not device.ip or device.ip == ip:
-            continue
+            return
+        if device is None or not device.ip or device.ip == ip or stuck:
+            return
         refusal = disconnect_refusal(store, device, now)
+        other = _recorded_for(store, device.ip, mac)
+        if other is not None:
+            refusal = _(
+                "Für die Adresse {ip} besteht noch eine Sperre von {other} – erst dort freigeben",
+                ip=device.ip,
+                other=other,
+            )
         if block["origin"] is not BlockOrigin.ALUCO or refusal:
             flag(mac, label, ip, "block_conflict", refusal or "")
-            continue
-        blocker.block(device.ip)
-        blocker.unblock(ip)
-        with store.transaction():
-            store.save_block(mac, device.ip, now, block["incident_id"])  # type: ignore[arg-type]
-        result.moved.append(f"{label}: {ip} → {device.ip}")
-    store.set_cursor(SYNC_CURSOR, json.dumps(current, sort_keys=True))
+            return
+        outcome = _follow(store, blocker, block, device.ip, clock())
+        if outcome == "failed":
+            flag(mac, label, ip, "follow_failed", device.ip)
+        elif outcome != "skipped":
+            result.moved.append(f"{label}: {ip} → {device.ip}")
+            if outcome == "stuck":
+                flag(mac, label, ip, "move_unfinished", urgent_for(ip), _other_key(mac))
+
+    checked: set[str] = set()
+    try:
+        for mac, block in blocks.items():
+            check(mac, block)
+            checked.add(mac)
+    finally:  # auch nach einem Abbruch: nichts doppelt melden
+        for mac in blocks.keys() - checked:
+            keep(mac)
+        store.set_cursor(SYNC_CURSOR, json.dumps(current, sort_keys=True))
     return result
+
+
+def _other_key(mac: str) -> str:
+    """Eigener Meldestand für die zweite Adresse, sonst verdrängten sich beide Meldungen."""
+    return f"{mac}/other"
+
+
+def _remove_other(
+    store: Any, blocker: Blocker, block: dict[str, Any], at: datetime
+) -> dict[str, Any] | None:
+    """Zweite Adresse nach einem unterbrochenen Wechsel entfernen, einen fremden Eintrag nicht.
+
+    Liefert den Vermerk danach; er nennt sie weiter, wenn sie noch im Alias steht. None: Ein
+    anderer Ablauf hat den Vermerk inzwischen geändert.
+    """
+    claimed = {**block, "state": BlockState.MOVING, "blocked_at": at}
+    if not store.swap_block(block, claimed):
+        return None
+    own = block["other_origin"] is BlockOrigin.ALUCO
+    after = dict(block)
+    if block["state"] is BlockState.MOVING:
+        after["state"] = BlockState.ACTIVE
+    if not own or _remove(blocker, block["other_ip"]):
+        after.update(other_ip=None, other_origin=None)
+    return after if store.swap_block(claimed, after) else None
+
+
+def _follow(store: Any, blocker: Blocker, block: dict[str, Any], new: str, at: datetime) -> str:
+    """Sperre auf die neue Adresse des Geräts übertragen.
+
+    Reihenfolge: neue Adresse vermerken, sperren, im Vermerk tauschen, alte entfernen. Bricht
+    der Ablauf ab, nennt der Vermerk beide, und ein späterer Lauf entfernt die zweite.
+    Ergebnis: ``moved``, ``stuck`` (alte Adresse steht noch), ``failed`` oder ``skipped``.
+    """
+    started, old = monotonic(), block["ip"]
+    # Bis zum Blick in den Alias gilt die neue Adresse als fremd – die vorsichtige Annahme.
+    moving = {
+        **block,
+        "state": BlockState.MOVING,
+        "blocked_at": at,
+        "other_ip": new,
+        "other_origin": BlockOrigin.PREEXISTING,
+    }
+    with store.transaction():
+        if _recorded_for(store, new, block["device_mac"]) or not store.swap_block(block, moving):
+            return "skipped"
+    called = False
+    try:
+        if new not in blocker.listed():
+            own = {**moving, "other_origin": BlockOrigin.ALUCO}
+            if not store.swap_block(moving, own):
+                return "skipped"
+            moving = own
+        if monotonic() - started > MAX_WAIT.total_seconds():
+            raise QuarantineError(_too_slow())
+        called = moving["other_origin"] is BlockOrigin.ALUCO
+        blocker.block(new)
+    except Exception as e:
+        back = dict(block)
+        if called and not _remove(blocker, new):
+            back.update(other_ip=new, other_origin=BlockOrigin.ALUCO)
+        store.swap_block(moving, back)
+        if not isinstance(e, AdapterError | QuarantineError):
+            raise
+        log.warning("Sperre %s ließ sich nicht auf %s nachführen: %s", old, new, e)
+        return "failed"
+    swapped = {
+        **moving,
+        "ip": new,
+        "origin": moving["other_origin"],
+        "other_ip": old,
+        "other_origin": block["origin"],
+    }
+    if not store.swap_block(moving, swapped):
+        return "skipped"
+    done = {**swapped, "state": BlockState.ACTIVE, "blocked_at": block["blocked_at"]}
+    gone = _remove(blocker, old)
+    if gone:
+        done.update(other_ip=None, other_origin=None)
+    store.swap_block(swapped, done)
+    return "moved" if gone else "stuck"
 
 
 def _release_own(store: Any, blocker: Blocker, mac: str, ip: str) -> bool:
@@ -420,7 +587,7 @@ def _forget(
     """Vermerk einer aufgelösten Sperre löschen. False: Er gehört inzwischen einer neuen."""
     mac, ip = block["device_mac"], block["ip"]
     with store.transaction():
-        if not store.delete_block(mac, ip, block["blocked_at"]):
+        if not store.delete_block(mac, ip, block["blocked_at"], block["other_ip"]):
             return False
         store.add_event(
             Event(
@@ -477,6 +644,21 @@ def _report(store: Any, mac: str, label: str, ip: str, kind: str, other: str, no
         detail = _(
             "IP {ip} steht vielleicht noch im Quarantäne-Alias und ließ sich nicht entfernen. "
             "Aluco versucht es in einigen Minuten erneut.",
+            ip=ip,
+        )
+    elif kind == "follow_failed":
+        title = _("{label}: Sperre ließ sich nicht nachführen", label=label)
+        detail = _(
+            "Das Gerät hat jetzt IP {other}, gesperrt ist weiter IP {ip}. Aluco versucht es im "
+            "nächsten Lauf erneut.",
+            ip=ip,
+            other=other,
+        )
+    elif kind == "move_unfinished":
+        title = _("{label}: zweite Adresse noch gesperrt", label=label)
+        detail = _(
+            "IP {ip} steht nach einem Adresswechsel noch im Quarantäne-Alias. Aluco versucht im "
+            "nächsten Lauf erneut, sie zu entfernen.",
             ip=ip,
         )
     elif kind == "release_failed":

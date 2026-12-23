@@ -18,7 +18,7 @@ from aluco.model import (
     TrustLevel,
 )
 from aluco.store import Store
-from tests.conftest import IP_A, IP_B, MAC_A, MAC_B, T0, UNDO_V13, undo_since_v10
+from tests.conftest import IP_A, IP_B, MAC_A, MAC_B, T0, UNDO_V13, UNDO_V14, undo_since_v10
 
 
 def test_device_roundtrip_and_update(store: Store) -> None:
@@ -195,6 +195,44 @@ def test_migration_v13_keeps_data_and_marks_existing_blocks_as_legacy(tmp_path: 
     for statement in UNDO_V13:  # Rückbau liefert wieder genau den alten Stand
         s._db.execute(statement)
     s._db.execute("PRAGMA user_version = 12")
+    assert "\n".join(s._db.iterdump()) == before
+    s.close()
+
+
+def test_migration_v14_keeps_blocks_and_adds_no_second_address(tmp_path: Path) -> None:
+    """Synthetische Datenbank v13 → v14: Adresse, Herkunft und Zustand bleiben gleich."""
+    path = tmp_path / "old.db"
+    s = Store(path)
+    rows = {
+        "00:00:5e:00:53:a1": (IP_A, BlockOrigin.ALUCO, BlockState.ACTIVE),
+        "00:00:5e:00:53:a2": (IP_B, BlockOrigin.LEGACY, BlockState.CONFLICT),
+        "00:00:5e:00:53:a3": ("192.0.2.30", BlockOrigin.PREEXISTING, BlockState.PENDING),
+        "00:00:5e:00:53:a4": ("192.0.2.31", BlockOrigin.ALUCO, BlockState.RELEASE_FAILED),
+    }
+    for mac, (ip, origin, state) in rows.items():
+        s.save_device(Device(mac=mac, first_seen=T0, last_seen=T0, ip=ip))
+        s.put_block(mac, ip, T0, 7, origin, state)
+    for statement in UNDO_V14:
+        s._db.execute(statement)
+    s._db.execute("PRAGMA user_version = 13")
+    before = "\n".join(s._db.iterdump())
+    s.close()
+
+    s = Store(path)
+    for mac, (ip, origin, state) in rows.items():
+        assert s.block(mac) == {
+            "device_mac": mac,
+            "ip": ip,
+            "blocked_at": T0,
+            "incident_id": 7,
+            "origin": origin,
+            "state": state,
+            "other_ip": None,
+            "other_origin": None,
+        }
+    for statement in UNDO_V14:
+        s._db.execute(statement)
+    s._db.execute("PRAGMA user_version = 13")
     assert "\n".join(s._db.iterdump()) == before
     s.close()
 

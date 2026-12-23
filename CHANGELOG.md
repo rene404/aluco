@@ -11,8 +11,11 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versio
 - **A disconnect that fails or is interrupted no longer leaves an unknown entry in the firewall alias.** Aluco now records the block before it calls the firewall and takes its own entry back if a later step fails. What cannot be taken back at once is shown as "Disconnect not completed" and cleaned up by a later run.
 - **A device that is already disconnected with another address must be released first** before it can be disconnected again; the same applies to an address with a block recorded for another device. Before, the old address could stay blocked without a record. **After the update, compare the alias with the disconnected devices once** (see "Entries left behind by older versions" in `docs/opnsense.md`).
 - Release reports success only after the address is gone from the alias.
+- **A block that follows its device to a new address no longer loses track of one of the two addresses.** Aluco records both until the old one is gone from the alias, continues after an interruption, and releases both. An entry that was already in the alias for the new address keeps its foreign origin and is not removed. A release at the same moment is no longer undone.
+- An error with one block no longer stops the check of the others, and does not repeat earlier reports.
+- Aluco no longer adds an entry if the firewall took more than 2 minutes to answer the calls before it.
 
-No database change (schema v13). Before going back to an older version, make sure no device shows "Disconnect not completed" – older versions cannot read this state.
+**Database schema v14** (migrated automatically; only two new columns). **Going back to an older version needs a backup from before the update** (`scripts/backup.sh`; `scripts/update.sh` creates one): older versions refuse the new database. Release devices that were disconnected after that backup first – the older database does not know about their blocks.
 
 ## [0.11.0] – 2026-12-20
 
