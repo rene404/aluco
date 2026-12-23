@@ -358,6 +358,7 @@ def resync(store: Any, blocker: Blocker, now: datetime | None = None) -> SyncRes
         # einmal gemeldet – dringend. Umgekehrt nicht.
         holder = store.device_by_ip(ip)
         urgent = holder is not None and holder.mac != mac and not holder.can_disconnect
+        urgent = urgent and kind != "block_missing"  # dort ist die Adresse frei
         if reported.get(key) not in ({f"{kind}!"} if urgent else {kind, f"{kind}!"}):
             result.warnings.append(_report(store, mac, label, ip, kind, detail, now))
         current[key] = f"{kind}!" if urgent else kind

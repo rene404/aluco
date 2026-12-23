@@ -457,7 +457,38 @@ def test_two_blocks_never_share_an_address(store: Store) -> None:
     _seen(store, MAC_A, IP_C, T0 + 2 * MINUTE)
     result = resync(store, firewall, now=T0 + 2 * MINUTE)
     assert result.moved == [] and result.warnings and firewall.calls == []
+    [event] = [e for e in store.events() if e.tag == "block_conflict" and e.device_mac == MAC_A]
+    assert "besteht noch eine Sperre" in event.detail
     assert _addresses(store) == (IP_A, None, "active")
+
+
+def test_address_recorded_for_another_device_just_before_the_move(
+    store: Store, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Zwischen Prüfung und Nachführen wird ein anderes Gerät mit der Adresse getrennt."""
+    _moved(store, firewall := Firewall())
+    _seen(store, MAC_B, IP_C)
+    real = quarantine._follow
+
+    def follow(*args: Any) -> str:
+        store.put_block(MAC_B, IP_B, T0, None, BlockOrigin.ALUCO, BlockState.PENDING)
+        return real(*args)
+
+    monkeypatch.setattr(quarantine, "_follow", follow)
+    result = resync(store, firewall, now=T0 + MINUTE)
+    assert result.failed == 0 and result.moved == [] and firewall.calls == []
+    assert _addresses(store) == (IP_A, None, "active")
+
+
+def test_missing_block_is_not_repeated_for_a_company_device(store: Store) -> None:
+    """Die Adresse ist frei: Wer sie jetzt hat, ist nicht betroffen."""
+    disconnect(store, firewall := Firewall(), _known(store), now=T0)
+    firewall.ips.clear()
+    assert len(resync(store, firewall, now=T0 + MINUTE).warnings) == 1
+    _seen(store, MAC_C, IP_A, T0 + 2 * MINUTE)
+    set_trust(store, MAC_C, TrustLevel.COMPANY)
+    result = resync(store, firewall, now=T0 + 2 * MINUTE)
+    assert result.warnings == [] and not result.urgent
 
 
 # --- Alte Adresse hängt fest und wird neu vergeben ------------------------------------
