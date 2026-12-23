@@ -42,7 +42,8 @@ For read-only use, the API key needs only **Diagnostics: ARP Table**: that is th
 
 ## Behavior
 
-- **Firewall first, then status:** If the entry in OPNsense fails, the incident stays unchanged.
+- **Record first, then firewall, then status:** Aluco records the block before it adds the address to the alias, so that an interrupted disconnect leaves a trace. If a later step fails, Aluco takes its own entry back and the incident stays unchanged. If that is not possible either (firewall unreachable, process ended), the device page says "Disconnect not completed"; a run at least 5 minutes later removes the entry if Aluco set it, deletes the record and reports it (only with `ALUCO_FIREWALL_WRITE=true`; if that fails, it tries again after another 5 minutes). Until then, the device can be neither disconnected again nor released. An entry that was in the alias before stays, and Aluco says so.
+- **One block per device and address:** a device that is already disconnected with another address must be released before it can be disconnected again. The same applies to an address for which a block of another device is still recorded. **Release** reports success only after the address is gone from the alias.
 - **Protected list and company devices** are never disconnected – the button is disabled there, and the server checks it as well.
 - **Only classified devices with a confirmed address** are disconnected: the device must be `known`, `iot` or `guest`, online and seen within the last 2 hours, and the inventory must name it as the holder of the address. Aluco also refuses when a protected or company device has the same hostname or held this address last – it could be the same computer on another network adapter.
 - **The alias belongs to Aluco:** do not add or remove entries in `aluco_quarantine` by hand. Aluco records for each block whether it set the entry itself (`aluco`) or whether the address was already in the alias (`preexisting`). Blocks from before Aluco 0.9 count as `legacy`, origin unknown. Only an entry Aluco set itself may later be removed by Aluco on its own.
@@ -53,6 +54,10 @@ For read-only use, the API key needs only **Diagnostics: ARP Table**: that is th
 - **Duplicate entries:** When an IP is added again, OPNsense may store it twice in the configuration, but removes only one entry when deleting. Aluco therefore only adds an IP that is not blocked yet, and when releasing it keeps deleting until the IP is also gone from the saved configuration – otherwise the device would be blocked again after the next firewall reload.
 - **TLS:** Aluco aborts before sending credentials if the certificate does not match the fingerprint.
 - The API key is used by the runner (ARP; with `ALUCO_FIREWALL_WRITE=true` also checking the blocks) and the dashboard (disconnect/release, only with `ALUCO_FIREWALL_WRITE=true`) – with the privileges above it can only set entries in alias tables, read aliases and read the ARP table; it cannot create rules or aliases. OPNsense does not allow restricting it to the one alias: the privilege applies to the entries of all alias tables.
+
+## Entries left behind by older versions
+
+In versions up to 0.11.0, a failed or repeated disconnect could leave an address in the alias that Aluco has no record of. Aluco cannot tell such an entry from one that somebody else added, so it does not remove it. Check once after the update: compare the content of `aluco_quarantine` (*Firewall → Diagnostics → Aliases*) with the devices shown as disconnected in Aluco. An address in the alias that belongs to none of them and that you did not add yourself can be removed there by hand.
 
 ## What the tests cover
 

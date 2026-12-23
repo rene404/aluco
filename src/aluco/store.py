@@ -322,7 +322,8 @@ _HIDE_BEHAVIOUR_EVENTS = f"""NOT (
     AND device_mac IS NOT NULL
     AND device_mac IN (SELECT mac FROM devices WHERE trust IN ({_NO_BEHAVIOUR_LIST}))
     AND tag NOT IN ('released', 'block_missing', 'block_protected', 'block_released',
-                    'block_conflict', 'release_failed')
+                    'block_conflict', 'release_failed', 'disconnect_undone',
+                    'disconnect_unfinished')
     AND NOT EXISTS (
         SELECT 1 FROM incidents i
         WHERE i.device_mac = events.device_mac
@@ -1088,6 +1089,60 @@ class Store:
             (mac, ip, _ts(at), incident_id, origin.value),
         )
 
+    def put_block(
+        self,
+        mac: str,
+        ip: str,
+        at: datetime,
+        incident_id: int | None,
+        origin: BlockOrigin,
+        state: BlockState,
+    ) -> None:
+        """Vermerk vollständig setzen; ein bestehender Vermerk des Geräts wird ersetzt."""
+        self._db.execute(
+            "INSERT INTO blocks (device_mac, ip, blocked_at, incident_id, origin, state) "
+            "VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(device_mac) DO UPDATE SET "
+            "ip = excluded.ip, blocked_at = excluded.blocked_at, "
+            "incident_id = excluded.incident_id, origin = excluded.origin, state = excluded.state",
+            (mac, ip, _ts(at), incident_id, origin.value, state.value),
+        )
+
+    def confirm_block(self, mac: str, ip: str, at: datetime) -> bool:
+        """Unfertigen Vermerk bestätigen. False: Er ist inzwischen weg oder ein anderer."""
+        return (
+            self._db.execute(
+                "UPDATE blocks SET state = ? "
+                "WHERE device_mac = ? AND ip = ? AND blocked_at = ? AND state = ?",
+                (BlockState.ACTIVE.value, mac, ip, _ts(at), BlockState.PENDING.value),
+            ).rowcount
+            == 1
+        )
+
+    def claim_block(
+        self,
+        mac: str,
+        ip: str,
+        at: datetime,
+        now: datetime,
+        state: BlockState = BlockState.PENDING,
+    ) -> bool:
+        """Vermerk zum Aufräumen übernehmen: Er gilt als unfertig, die Wartezeit beginnt neu,
+        und andere lassen ihn so lange in Ruhe. False: Er ist inzwischen weg oder ein anderer."""
+        return (
+            self._db.execute(
+                "UPDATE blocks SET blocked_at = ?, state = ? "
+                "WHERE device_mac = ? AND ip = ? AND blocked_at = ? AND state = ?",
+                (_ts(now), BlockState.PENDING.value, mac, ip, _ts(at), state.value),
+            ).rowcount
+            == 1
+        )
+
+    def set_block_origin(self, mac: str, ip: str, at: datetime, origin: BlockOrigin) -> None:
+        self._db.execute(
+            "UPDATE blocks SET origin = ? WHERE device_mac = ? AND ip = ? AND blocked_at = ?",
+            (origin.value, mac, ip, _ts(at)),
+        )
+
     def block(self, mac: str) -> dict[str, object] | None:
         r = self._db.execute("SELECT * FROM blocks WHERE device_mac = ?", (mac,)).fetchone()
         return _block(r) if r else None
@@ -1096,10 +1151,21 @@ class Store:
         return {r["device_mac"]: _block(r) for r in self._db.execute("SELECT * FROM blocks")}
 
     def set_block_state(self, mac: str, state: BlockState) -> None:
-        self._db.execute("UPDATE blocks SET state = ? WHERE device_mac = ?", (state.value, mac))
+        """Zustand einer bestehenden Sperre; ein unfertiger Vermerk bleibt unfertig."""
+        self._db.execute(
+            "UPDATE blocks SET state = ? WHERE device_mac = ? AND state != ?",
+            (state.value, mac, BlockState.PENDING.value),
+        )
 
-    def delete_block(self, mac: str) -> int:
-        return self._db.execute("DELETE FROM blocks WHERE device_mac = ?", (mac,)).rowcount
+    def delete_block(self, mac: str, ip: str, at: datetime) -> bool:
+        """Genau diesen Vermerk löschen. False: Er ist inzwischen weg oder ein anderer."""
+        return (
+            self._db.execute(
+                "DELETE FROM blocks WHERE device_mac = ? AND ip = ? AND blocked_at = ?",
+                (mac, ip, _ts(at)),
+            ).rowcount
+            == 1
+        )
 
     # --- Lesepositionen der Datenquellen ------------------------------------------
 

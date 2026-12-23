@@ -108,6 +108,14 @@ def test_block_unblock_and_list() -> None:
     assert fw.blocked() == set() and sim.config == []
 
 
+def test_listed_includes_addresses_that_are_only_saved() -> None:
+    sim = OPNsenseSim()
+    sim.config, sim.table = ["192.0.2.10"], {"192.0.2.11"}
+    fw = OPNsense(sim)
+    assert fw.blocked() == {"192.0.2.11"}
+    assert fw.listed() == {"192.0.2.10", "192.0.2.11"}
+
+
 def test_list_skips_garbage() -> None:
     fw = OPNsense(
         FakeClient(
@@ -304,6 +312,9 @@ class FakeBlocker:
 
     def blocked(self) -> set[str]:
         return set(self.ips)
+
+    def listed(self) -> set[str]:
+        return self.blocked()
 
 
 def _incident_for(store: Store, mac: str = MAC_A, **device: Any) -> int:
