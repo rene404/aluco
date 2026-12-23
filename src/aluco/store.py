@@ -379,10 +379,11 @@ class Store:
         self._db.execute("BEGIN")
         try:
             yield
+            self._db.execute("COMMIT")
         except BaseException:
-            self._db.execute("ROLLBACK")
+            if self._db.in_transaction:  # auch nach einem gescheiterten COMMIT
+                self._db.execute("ROLLBACK")
             raise
-        self._db.execute("COMMIT")
 
     def _migrate(self) -> None:
         version = self._db.execute("PRAGMA user_version").fetchone()[0]
@@ -1156,25 +1157,6 @@ class Store:
                 "UPDATE blocks SET state = ? "
                 "WHERE device_mac = ? AND ip = ? AND blocked_at = ? AND state = ?",
                 (BlockState.ACTIVE.value, mac, ip, _ts(at), BlockState.PENDING.value),
-            ).rowcount
-            == 1
-        )
-
-    def claim_block(
-        self,
-        mac: str,
-        ip: str,
-        at: datetime,
-        now: datetime,
-        state: BlockState = BlockState.PENDING,
-    ) -> bool:
-        """Vermerk zum Aufräumen übernehmen: Er gilt als unfertig, die Wartezeit beginnt neu,
-        und andere lassen ihn so lange in Ruhe. False: Er ist inzwischen weg oder ein anderer."""
-        return (
-            self._db.execute(
-                "UPDATE blocks SET blocked_at = ?, state = ? "
-                "WHERE device_mac = ? AND ip = ? AND blocked_at = ? AND state = ?",
-                (_ts(now), BlockState.PENDING.value, mac, ip, _ts(at), state.value),
             ).rowcount
             == 1
         )

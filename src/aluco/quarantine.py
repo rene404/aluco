@@ -175,7 +175,10 @@ def _check_recorded(
             )
         same = previous["ip"] == device.ip
         old = previous["ip"] if not same and previous["ip"] in active else previous["other_ip"]
-        if old in active and not (same and device.ip in effective):
+        # Nur eine fertige Sperre bleibt samt zweiter Adresse stehen; ein verfallener Vermerk
+        # würde durch einen neuen ersetzt, der sie nicht nennt.
+        settled = previous["state"] not in _IN_PROGRESS
+        if old in active and not (settled and same and device.ip in effective):
             raise TransitionError(
                 _(
                     "{label} ist schon mit der Adresse {ip} getrennt – erst freigeben, "
@@ -256,7 +259,7 @@ def release(store: Any, blocker: Blocker, mac: str, now: datetime | None = None)
     device = store.device(mac)
     label = device.label if device else mac
     if block["state"] in _IN_PROGRESS:
-        if now - at < PENDING_GRACE or not store.claim_block(mac, ip, at, now, block["state"]):
+        if now - at < PENDING_GRACE or not store.swap_block(block, {**block, "blocked_at": now}):
             raise QuarantineError(
                 _(
                     "{label} wird gerade getrennt oder aufgeräumt – in einigen Minuten erneut "
@@ -308,6 +311,7 @@ class SyncResult:
     released: list[str] = field(default_factory=list)  # eigene Sperre aufgelöst (Adresse vergeben)
     warnings: list[str] = field(default_factory=list)  # neue Abweichungen → Push-Meldung
     urgent: bool = False  # ein geschütztes oder Firmengerät ist betroffen → hohe Priorität
+    failed: int = 0  # Sperren, deren Prüfung an einem unerwarteten Fehler scheiterte
 
 
 def resync(store: Any, blocker: Blocker, now: datetime | None = None) -> SyncResult:
@@ -350,9 +354,13 @@ def resync(store: Any, blocker: Blocker, now: datetime | None = None) -> SyncRes
 
     def flag(mac: str, label: str, ip: str, kind: str, detail: str = "", key: str = "") -> None:
         key = key or mac
-        current[key] = kind
-        if reported.get(key) != kind:
+        # Übernimmt später ein geschütztes Gerät die Adresse, wird dieselbe Abweichung noch
+        # einmal gemeldet – dringend. Umgekehrt nicht.
+        holder = store.device_by_ip(ip)
+        urgent = holder is not None and holder.mac != mac and not holder.can_disconnect
+        if reported.get(key) not in ({f"{kind}!"} if urgent else {kind, f"{kind}!"}):
             result.warnings.append(_report(store, mac, label, ip, kind, detail, now))
+        current[key] = f"{kind}!" if urgent else kind
 
     def keep(mac: str) -> None:
         """Frühere Meldungen behalten: Dieser Vermerk ist noch nicht (neu) geprüft."""
@@ -369,7 +377,31 @@ def resync(store: Any, blocker: Blocker, now: datetime | None = None) -> SyncRes
             result.urgent = True
         return str(holder.label)
 
+    def dissolve(block: dict[str, Any], label: str, holder: str) -> None:
+        """Eigene Sperre auflösen. Erst übernehmen: Ein neues Trennen oder Freigeben wartet
+        dann, und der Abgleich entfernt keinen Eintrag, der inzwischen einem anderen gehört."""
+        mac, ip, stuck = block["device_mac"], block["ip"], block["other_ip"] is not None
+        state = BlockState.MOVING if stuck else BlockState.PENDING
+        claimed = {**block, "blocked_at": clock(), "state": state}
+        if not store.swap_block(block, claimed):
+            keep(mac)
+            return
+        gone = _remove(blocker, ip)
+        if gone and not stuck:
+            if _forget(store, claimed, label, now, holder):
+                result.released.append(f"{label}: {ip}")
+            return
+        # Steht die zweite Adresse noch, darf der Vermerk nicht weg.
+        store.swap_block(claimed, {**block, "state": BlockState.RELEASE_FAILED})
+        if not gone:
+            flag(mac, label, ip, "release_failed", holder)
+
     def check(mac: str, block: dict[str, Any]) -> None:
+        fresh = store.block(mac)
+        if fresh != block:  # seit dem Blick in den Alias geändert: im nächsten Lauf prüfen
+            if fresh is not None:
+                keep(mac)
+            return
         device = store.device(mac)
         ip = str(block["ip"])
         label = device.label if device else mac
@@ -410,18 +442,9 @@ def resync(store: Any, blocker: Blocker, now: datetime | None = None) -> SyncRes
             if block["state"] is not BlockState.RELEASE_FAILED:
                 flag(mac, label, ip, "block_missing")
                 return
-            if stuck:
-                return  # erst muss auch die zweite Adresse weg sein
-            # Nicht mehr wirksam, aber vielleicht noch gespeichert. Erst übernehmen: Ein
-            # neues Trennen desselben Geräts wartet dann und verliert seine Sperre nicht.
-            claimed = {**block, "blocked_at": clock(), "state": BlockState.PENDING}
-            if not store.swap_block(block, claimed):
-                return
-            if not _remove(blocker, ip):
-                store.swap_block(claimed, block)
-                flag(mac, label, ip, "release_failed", urgent_for(ip))
-            elif _forget(store, claimed, label, now):
-                result.released.append(f"{label}: {ip}")
+            if not stuck:  # sonst muss erst auch die zweite Adresse weg sein
+                # Nicht mehr wirksam, aber vielleicht noch gespeichert.
+                dissolve(block, label, urgent_for(ip))
             return
         holder = store.device_by_ip(ip)
         if holder is not None and holder.mac != mac:
@@ -431,12 +454,8 @@ def resync(store: Any, blocker: Blocker, now: datetime | None = None) -> SyncRes
                     with store.transaction():
                         store.set_block_state(mac, BlockState.CONFLICT)
                 flag(mac, label, ip, "block_conflict", holder.label)
-            elif not _release_own(store, blocker, mac, ip):
-                flag(mac, label, ip, "release_failed", holder.label)
-            elif stuck:  # die zweite Adresse steht noch: den Vermerk nicht vergessen
-                store.swap_block(block, {**block, "state": BlockState.RELEASE_FAILED})
-            elif _forget(store, block, label, now, holder.label):
-                result.released.append(f"{label}: {ip}")
+            else:
+                dissolve(block, label, holder.label)
             return
         if block["state"] is not BlockState.ACTIVE:
             with store.transaction():  # Konflikt vorbei: Adresse wieder beim gesperrten Gerät
@@ -446,7 +465,11 @@ def resync(store: Any, blocker: Blocker, now: datetime | None = None) -> SyncRes
             result.urgent = True
             flag(mac, label, ip, "block_protected")
             return
-        if device is None or not device.ip or device.ip == ip or stuck:
+        if device is None or not device.ip or device.ip == ip:
+            return
+        if stuck:
+            if reported.get(mac) == "follow_failed":  # besteht weiter, nicht noch einmal melden
+                keep(mac)
             return
         refusal = disconnect_refusal(store, device, now)
         other = _recorded_for(store, device.ip, mac)
@@ -470,7 +493,12 @@ def resync(store: Any, blocker: Blocker, now: datetime | None = None) -> SyncRes
     checked: set[str] = set()
     try:
         for mac, block in blocks.items():
-            check(mac, block)
+            try:
+                check(mac, block)
+            except Exception:  # die übrigen Sperren trotzdem prüfen
+                log.exception("Sperre von %s ließ sich nicht prüfen", mac)
+                result.failed += 1
+                continue
             checked.add(mac)
     finally:  # auch nach einem Abbruch: nichts doppelt melden
         for mac in blocks.keys() - checked:
@@ -560,15 +588,6 @@ def _follow(store: Any, blocker: Blocker, block: dict[str, Any], new: str, at: d
     return "moved" if gone else "stuck"
 
 
-def _release_own(store: Any, blocker: Blocker, mac: str, ip: str) -> bool:
-    """Eigene Sperre auflösen. False: Sie steht noch im Alias, der Vermerk hält das fest."""
-    gone = _remove(blocker, ip)
-    if not gone:
-        with store.transaction():
-            store.set_block_state(mac, BlockState.RELEASE_FAILED)
-    return gone
-
-
 def _remove(blocker: Blocker, ip: str) -> bool:
     """Adresse aus dem Alias nehmen und nachprüfen. False: steht (vielleicht) noch drin."""
     try:
@@ -581,9 +600,7 @@ def _remove(blocker: Blocker, ip: str) -> bool:
         return False
 
 
-def _forget(
-    store: Any, block: dict[str, Any], label: str, now: datetime, holder: str | None = None
-) -> bool:
+def _forget(store: Any, block: dict[str, Any], label: str, now: datetime, holder: str) -> bool:
     """Vermerk einer aufgelösten Sperre löschen. False: Er gehört inzwischen einer neuen."""
     mac, ip = block["device_mac"], block["ip"]
     with store.transaction():
@@ -600,7 +617,7 @@ def _forget(
                     "IP {ip} hält jetzt {holder}. Aluco hat sie aus dem Quarantäne-Alias "
                     "genommen und sperrt {label} nicht von selbst neu.",
                     ip=ip,
-                    holder=holder or _("ein anderes Gerät"),
+                    holder=holder,
                     label=label,
                 ),
                 tag="block_released",

@@ -197,64 +197,151 @@ def test_failed_move_leaves_a_foreign_entry_alone(store: Store, where: str) -> N
 # --- Prozessende an jeder Stelle ------------------------------------------------------
 
 
+class Steps:
+    """Bricht am n-ten Schritt ab: vor und nach jeder Datenbankanweisung und jedem
+    Firewall-Aufruf. Nach einem Prozessende geht nichts mehr, nach einem Fehler schon."""
+
+    def __init__(self, store: Store, firewall: Firewall, stop: int, error: BaseException) -> None:
+        self._real, self._stop, self._error = store._db, stop, error
+        self.count, self.dead = 0, False
+        self.crash = isinstance(error, Crash)
+        store._db = self  # type: ignore[assignment]
+        if self.crash:
+            firewall.before_block = firewall.after_block = self.tick
+            firewall.before_unblock = firewall.after_unblock = self.tick
+
+    def tick(self) -> None:
+        if self.dead:
+            raise self._error
+        self.count += 1
+        if self.count == self._stop:
+            self.dead = self.crash
+            raise self._error
+
+    def execute(self, sql: str, *args: Any) -> Any:
+        if sql == "ROLLBACK":
+            return self._real.execute(sql, *args)
+        self.tick()
+        found = self._real.execute(sql, *args)
+        if self.crash:  # ein Datenbankfehler hat keine Wirkung, ein Prozessende schon
+            self.tick()
+        return found
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._real, name)
+
+
+def _interrupted(
+    path: Path, firewall: Firewall, stop: int, error: BaseException, action: Callable[[Store], Any]
+) -> bool:
+    """``action`` am Schritt ``stop`` abbrechen. False: So viele Schritte gibt es nicht."""
+    store = Store(path)
+    steps = Steps(store, firewall, stop, error)
+    with contextlib.suppress(Crash, sqlite3.Error, QuarantineError, AdapterError):
+        action(store)
+    firewall.before_block = firewall.after_block = lambda: None
+    firewall.before_unblock = firewall.after_unblock = lambda: None
+    steps._real.close()
+    return steps.count >= stop
+
+
+ERRORS = {"crash": Crash(), "database": sqlite3.OperationalError("locked")}
+
+
 @pytest.mark.parametrize("foreign", [False, True], ids=["frei", "fremder-eintrag"])
-@pytest.mark.parametrize("kind", ["crash", "database"])
+@pytest.mark.parametrize("kind", ERRORS)
 def test_interruption_at_any_step_loses_no_address(
     tmp_path: Path, foreign: bool, kind: str
 ) -> None:
-    """Abbruch bei jeder Datenbankanweisung und nach jedem Firewall-Aufruf des Laufs."""
     present = (IP_B,) if foreign else ()
-    steps = 0
-    for step in range(200):
-        store = Store(tmp_path / f"{step}.db")
-        firewall = Firewall(*present)
-        _moved(store, firewall)
-        real, count, dead = store._db, 0, False
-        error: BaseException = Crash() if kind == "crash" else sqlite3.OperationalError("locked")
-
-        def tick(
-            step: int = step, error: BaseException = error, real: sqlite3.Connection = real
-        ) -> None:
-            nonlocal count, dead
-            if dead:
-                raise error
-            count += 1
-            if count == step + 1:
-                dead = kind == "crash"
-                raise error
-
-        class Db:
-            def __init__(self, real: sqlite3.Connection, tick: Callable[[], None]) -> None:
-                self._real, self._tick = real, tick
-
-            def execute(self, sql: str, *args: Any) -> Any:
-                if sql != "ROLLBACK":
-                    self._tick()
-                return self._real.execute(sql, *args)
-
-            def __getattr__(self, name: str) -> Any:
-                return getattr(self._real, name)
-
-        store._db = Db(real, tick)  # type: ignore[assignment]
-        if kind == "crash":
-            firewall.after_block = firewall.after_unblock = tick
-        with contextlib.suppress(Crash, sqlite3.OperationalError):
-            resync(store, firewall, now=T0 + MINUTE)
-        firewall.after_block = firewall.after_unblock = lambda: None
-        reached = count > step
-        real.close()
-        store = Store(tmp_path / f"{step}.db")
-        _nothing_lost(store, firewall, *present)
-        _seen(store, MAC_A, IP_B, LATER)
-        for at in (LATER, LATER + MINUTE):
-            resync(store, firewall, now=at)
-        assert firewall.ips == {IP_B} and _addresses(store) == (IP_B, None, "active"), step
+    states: set[Any] = set()
+    for step in range(1, 200):
+        path = tmp_path / f"{step}.db"
+        with contextlib.closing(Store(path)) as store:
+            _moved(store, firewall := Firewall(*present))
+        reached = _interrupted(
+            path, firewall, step, ERRORS[kind], lambda s: resync(s, firewall, now=T0 + MINUTE)
+        )
+        with contextlib.closing(Store(path)) as store:
+            _nothing_lost(store, firewall, *present)
+            states.add((*_addresses(store), frozenset(firewall.ips)))
+            _seen(store, MAC_A, IP_B, LATER)
+            for at in (LATER, LATER + MINUTE):
+                resync(store, firewall, now=at)
+            assert firewall.ips == {IP_B}, step
+            assert _addresses(store) == (IP_B, None, "active"), step
         assert not foreign or ("unblock", IP_B) not in firewall.calls
-        store.close()
         if not reached:
             break
-        steps += 1
-    assert 10 < steps < 200
+    assert 10 < step < 199
+    if kind == "crash" and not foreign:  # die heiklen Zwischenstände kommen wirklich vor
+        assert (IP_A, IP_B, "moving", frozenset({IP_A})) in states
+        assert (IP_A, IP_B, "moving", frozenset({IP_A, IP_B})) in states
+        assert (IP_B, IP_A, "moving", frozenset({IP_A, IP_B})) in states
+
+
+@pytest.mark.parametrize("kind", ERRORS)
+@pytest.mark.parametrize("action", ["resync", "release"])
+def test_second_interruption_loses_no_address(tmp_path: Path, action: str, kind: str) -> None:
+    """Der Wechsel starb mit beiden Adressen im Alias; Fortsetzen oder Freigeben stirbt auch."""
+    for step in range(1, 200):
+        path = tmp_path / f"{step}.db"
+        with contextlib.closing(Store(path)) as store:
+            _crashed(store, firewall := Firewall())
+            _seen(store, MAC_A, IP_B, LATER)
+
+        def act(s: Store, firewall: Firewall = firewall) -> None:
+            if action == "release":
+                release(s, firewall, MAC_A, now=LATER + MINUTE)
+            else:
+                resync(s, firewall, now=LATER + MINUTE)
+
+        reached = _interrupted(path, firewall, step, ERRORS[kind], act)
+        with contextlib.closing(Store(path)) as store:
+            _nothing_lost(store, firewall)
+            for minutes in (7, 8):
+                resync(store, firewall, now=LATER + minutes * MINUTE)
+            _nothing_lost(store, firewall)
+            assert IP_A not in firewall.ips, step
+            if store.block(MAC_A) is not None:
+                release(store, firewall, MAC_A, now=LATER + 9 * MINUTE)
+            assert firewall.ips == set() and store.block(MAC_A) is None, step
+        if not reached:
+            break
+    assert 5 < step < 199
+
+
+def _crashed(store: Store, firewall: Firewall, back: bool = False) -> None:
+    """Prozessende mitten im Wechsel, beide Adressen im Alias."""
+    _moved(store, firewall)
+    setattr(firewall, "after_block" if back else "before_unblock", _raise(Crash()))
+    with pytest.raises(Crash):
+        resync(store, firewall, now=T0 + MINUTE)
+    firewall.after_block = firewall.before_unblock = lambda: None
+    assert firewall.ips == {IP_A, IP_B}
+
+
+@pytest.mark.parametrize("back", [False, True], ids=["neue-adresse", "zurück-auf-alter"])
+def test_disconnect_does_not_forget_an_interrupted_move(store: Store, back: bool) -> None:
+    _crashed(store, firewall := Firewall(), back)
+    _seen(store, MAC_A, IP_A if back else IP_B, LATER)
+    with pytest.raises(TransitionError, match="freigeben"):
+        disconnect(store, firewall, _incident(store, MAC_A, "zweiter"), now=LATER + MINUTE)
+    _nothing_lost(store, firewall)
+
+
+def test_failed_release_of_an_interrupted_move_keeps_both(store: Store) -> None:
+    _crashed(store, firewall := Firewall())
+    firewall.before_unblock = _raise(AdapterError("Zeitüberschreitung"))
+    with pytest.raises(AdapterError):
+        release(store, firewall, MAC_A, now=LATER + MINUTE)
+    firewall.before_unblock = lambda: None
+    _seen(store, MAC_A, IP_B, LATER + 7 * MINUTE)
+    with pytest.raises(TransitionError, match="freigeben"):
+        disconnect(store, firewall, _incident(store, MAC_A, "zweiter"), now=LATER + 7 * MINUTE)
+    resync(store, firewall, now=LATER + 7 * MINUTE)
+    assert firewall.ips == {IP_B} and _addresses(store) == (IP_B, None, "active")
+    assert _events(store, "disconnect_undone") == 0  # es war kein Trennen
 
 
 # --- Mehrere Sperren im selben Lauf ---------------------------------------------------
@@ -272,22 +359,79 @@ def test_one_failing_move_does_not_stop_the_others(store: Store) -> None:
     assert resync(store, firewall, now=T0 + 2 * MINUTE).warnings == []
 
 
-def test_reports_are_kept_when_the_run_breaks_off(
+def _two_blocks(store: Store, firewall: Firewall) -> None:
+    """A ist mit IP_A getrennt, danach B mit IP_C."""
+    disconnect(store, firewall, _known(store, MAC_A, IP_A), now=T0)
+    disconnect(store, firewall, _known(store, MAC_B, IP_C), now=T0)
+
+
+def test_reports_are_kept_when_the_run_breaks_off(store: Store) -> None:
+    _two_blocks(store, firewall := Firewall())
+    firewall.ips.discard(IP_C)
+    assert len(resync(store, firewall, now=T0).warnings) == 1  # B fehlt
+    _seen(store, MAC_A, IP_B, T0 + MINUTE)
+    firewall.before_block = _raise(Crash())
+    with pytest.raises(Crash):  # Abbruch bei A, bevor B an der Reihe ist
+        resync(store, firewall, now=T0 + MINUTE)
+    firewall.before_block = lambda: None
+    assert resync(store, firewall, now=LATER + MINUTE).warnings == []
+    assert _events(store, "block_missing") == 1
+
+
+@pytest.mark.parametrize("error", [sqlite3.OperationalError("locked"), ValueError("x")])
+def test_an_unexpected_error_does_not_stop_the_others(
+    store: Store, monkeypatch: pytest.MonkeyPatch, error: Exception
+) -> None:
+    _two_blocks(store, firewall := Firewall())
+    _seen(store, MAC_A, IP_B, T0 + MINUTE)
+    _seen(store, MAC_C, IP_C, T0 + MINUTE)
+    set_trust(store, MAC_C, TrustLevel.COMPANY)
+    monkeypatch.setattr(quarantine, "_follow", lambda *_: _raise(error)())
+    result = resync(store, firewall, now=T0 + MINUTE)
+    assert result.failed == 1 and result.released and result.urgent
+    assert firewall.ips == {IP_A}
+
+
+def test_runner_shows_blocks_that_could_not_be_checked(
     store: Store, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    from aluco.runner import Runner
+
     _moved(store, firewall := Firewall())
-    _known(store, MAC_B, IP_C)
-    store.save_block(MAC_B, IP_C, T0, None)  # fehlt im Alias → eine Meldung
-    monkeypatch.setattr(quarantine, "_follow", lambda *_: (_ for _ in ()).throw(ValueError("x")))
-    for at in range(1, 4):
-        with pytest.raises(ValueError, match="x"):
-            resync(store, firewall, now=T0 + at * MINUTE)
-        # Zweite Sperre noch nicht erreicht oder schon gemeldet – nie doppelt.
-        assert _events(store, "block_missing") <= 1
-    monkeypatch.undo()
-    resync(store, firewall, now=T0 + 5 * MINUTE)
-    resync(store, firewall, now=T0 + 6 * MINUTE)
-    assert _events(store, "block_missing") == 1
+    monkeypatch.setattr(quarantine, "_recorded_for", lambda *_: _raise(ValueError("x"))())
+    summary = Runner(store, [], [], blocker=firewall).run_once(now=T0 + MINUTE)
+    assert [e for e in summary.errors if e.startswith("opnsense: ")]
+
+
+def test_report_is_repeated_if_it_could_not_be_saved(
+    store: Store, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _known(store)
+    store.save_block(MAC_A, IP_A, T0, None)
+    with monkeypatch.context() as m:
+        m.setattr(quarantine, "_report", lambda *_: _raise(sqlite3.OperationalError("x"))())
+        assert resync(store, Firewall(), now=T0).warnings == []
+    assert len(resync(store, Firewall(), now=T0).warnings) == 1
+
+
+def test_failed_commit_leaves_no_open_transaction(store: Store) -> None:
+    real = store._db
+
+    class Db:
+        def execute(self, sql: str, *args: Any) -> Any:
+            if sql == "COMMIT":
+                raise sqlite3.OperationalError("disk I/O error")
+            return real.execute(sql, *args)
+
+        def __getattr__(self, name: str) -> Any:
+            return getattr(real, name)
+
+    store._db = Db()  # type: ignore[assignment]
+    with pytest.raises(sqlite3.OperationalError), store.transaction():
+        store.set_cursor("x", "1")
+    store._db = real
+    with store.transaction():
+        assert store.cursor("x") is None
 
 
 def test_unreadable_alias_keeps_the_reports(store: Store) -> None:
@@ -326,14 +470,69 @@ def _stuck(store: Store, firewall: Firewall) -> None:
     assert _addresses(store) == (IP_B, IP_A, "active")
 
 
-def test_company_device_on_the_stuck_address_is_urgent(store: Store) -> None:
+def test_company_device_on_the_stuck_address_is_reported_as_urgent(store: Store) -> None:
     _stuck(store, firewall := Firewall())
+    assert resync(store, firewall, now=T0 + 2 * MINUTE).warnings == []
+    _seen(store, MAC_C, IP_A, T0 + 3 * MINUTE)
+    set_trust(store, MAC_C, TrustLevel.COMPANY)
+    result = resync(store, firewall, now=T0 + 3 * MINUTE)
+    assert result.urgent and len(result.warnings) == 1  # ohne Meldung ginge nichts hinaus
+    assert resync(store, firewall, now=T0 + 4 * MINUTE).warnings == []
+    firewall.before_unblock = lambda: None
+    resync(store, firewall, now=T0 + 5 * MINUTE)
+    assert firewall.ips == {IP_B}
+
+
+def test_company_device_on_the_old_address_is_urgent_at_once(store: Store) -> None:
+    _moved(store, firewall := Firewall())
+
+    def taken_over() -> None:
+        _seen(store, MAC_C, IP_A, T0 + MINUTE)
+        set_trust(store, MAC_C, TrustLevel.COMPANY)
+        raise AdapterError("Zeitüberschreitung")
+
+    firewall.before_unblock = taken_over
+    result = resync(store, firewall, now=T0 + MINUTE)
+    assert result.urgent and len(result.warnings) == 1
+
+
+def test_company_device_makes_a_known_conflict_urgent(store: Store) -> None:
+    _known(store)
+    store.save_block(MAC_A, IP_A, T0, None)  # Herkunft ungeklärt
+    firewall = Firewall(IP_A)
+    _seen(store, MAC_B, IP_A, T0 + MINUTE)
+    first = resync(store, firewall, now=T0 + MINUTE)
+    assert len(first.warnings) == 1 and not first.urgent
     _seen(store, MAC_C, IP_A, T0 + 2 * MINUTE)
     set_trust(store, MAC_C, TrustLevel.COMPANY)
-    assert resync(store, firewall, now=T0 + 2 * MINUTE).urgent
+    second = resync(store, firewall, now=T0 + 2 * MINUTE)
+    assert len(second.warnings) == 1 and second.urgent and firewall.ips == {IP_A}
+
+
+def test_follow_failure_is_reported_once_across_a_stuck_run(store: Store) -> None:
+    _moved(store, firewall := Firewall())
+
+    def effect_then_down() -> None:
+        firewall.before_unblock = _raise(AdapterError("Zeitüberschreitung"))
+        raise AdapterError("Zeitüberschreitung")
+
+    firewall.after_block = effect_then_down
+    for minute in (1, 2):
+        resync(store, firewall, now=T0 + minute * MINUTE)
     firewall.before_unblock = lambda: None
+    firewall.before_block = _raise(AdapterError("Zeitüberschreitung"))
     resync(store, firewall, now=T0 + 3 * MINUTE)
-    assert firewall.ips == {IP_B}
+    assert _events(store, "follow_failed") == 1
+
+
+def test_release_leaves_a_foreign_second_address(store: Store) -> None:
+    _known(store)
+    store.put_block(
+        MAC_A, IP_A, T0, None, BlockOrigin.ALUCO, BlockState.ACTIVE, IP_B, BlockOrigin.PREEXISTING
+    )
+    firewall = Firewall(IP_A, IP_B)
+    release(store, firewall, MAC_A, now=T0 + MINUTE)
+    assert firewall.ips == {IP_B} and store.block(MAC_A) is None
 
 
 def test_stuck_address_survives_when_the_new_one_is_reassigned(store: Store) -> None:
@@ -373,6 +572,25 @@ def test_disconnect_again_does_not_forget_the_stuck_address(store: Store) -> Non
     with pytest.raises(TransitionError, match="freigeben"):
         disconnect(store, firewall, _incident(store, MAC_A, "zweiter"), now=T0 + 2 * MINUTE)
     _nothing_lost(store, firewall)
+
+
+def test_failed_disconnect_does_not_restore_an_address_of_another_device(store: Store) -> None:
+    """Die frühere zweite Adresse gehört inzwischen zur Sperre eines anderen Geräts."""
+    _known(store)
+    store.put_block(
+        MAC_A, IP_A, T0, None, BlockOrigin.ALUCO, BlockState.ACTIVE, IP_C, BlockOrigin.ALUCO
+    )
+    firewall = Firewall()
+
+    def other_device() -> None:
+        store.put_block(MAC_B, IP_C, T0, None, BlockOrigin.ALUCO, BlockState.ACTIVE)
+        raise AdapterError("Zeitüberschreitung")
+
+    _known(store, MAC_B, IP_C)
+    firewall.before_block = other_device
+    with pytest.raises(AdapterError):
+        disconnect(store, firewall, _incident(store, MAC_A, "zweiter"), now=T0 + MINUTE)
+    assert store.block(MAC_A) is None and store.block(MAC_B) is not None
 
 
 def test_failed_disconnect_restores_both_addresses(store: Store) -> None:
@@ -432,6 +650,119 @@ def test_release_before_the_move_starts_is_not_undone(store: Store, path: Path) 
     assert resync(store, racing, now=T0 + MINUTE).moved == []
     other.close()
     assert racing.ips == set() and store.block(MAC_A) is None
+
+
+@pytest.mark.parametrize("case", ["follow", "second-address", "reassigned", "release"])
+def test_record_changed_just_before_the_claim_stops_the_firewall_calls(
+    store: Store, monkeypatch: pytest.MonkeyPatch, case: str
+) -> None:
+    """Ein anderer Ablauf ändert den Vermerk zwischen Lesen und Übernehmen."""
+    at = T0 + 2 * MINUTE
+    if case == "second-address":
+        _stuck(store, firewall := Firewall())
+        firewall.before_unblock = lambda: None
+    elif case == "release":
+        _crashed(store, firewall := Firewall())
+        at = LATER + MINUTE
+    else:
+        _moved(store, firewall := Firewall())
+        if case == "reassigned":
+            _seen(store, MAC_C, IP_A, at)
+    firewall.calls.clear()
+    real = store.swap_block
+    newer: list[Any] = []
+
+    def swap(old: dict[str, Any], new: dict[str, Any]) -> bool:
+        if not newer:
+            assert real(old, {**old, "blocked_at": at + MINUTE})
+            newer.append(store.block(MAC_A))
+        return real(old, new)
+
+    monkeypatch.setattr(store, "swap_block", swap)
+    if case == "release":
+        with pytest.raises(QuarantineError):
+            release(store, firewall, MAC_A, now=at)
+    else:
+        resync(store, firewall, now=at)
+    assert newer and store.block(MAC_A) == newer[0] and firewall.calls == []
+
+
+def test_unexpected_error_while_following_is_counted_and_undone(store: Store) -> None:
+    _moved(store, firewall := Firewall())
+    before = store.block(MAC_A)
+    firewall.after_block = _raise(ValueError("x"))
+    assert resync(store, firewall, now=T0 + MINUTE).failed == 1
+    assert firewall.ips == {IP_A} and store.block(MAC_A) == before
+
+
+def test_cleaning_the_second_address_is_left_alone(store: Store, path: Path) -> None:
+    _stuck(store, firewall := Firewall())
+    other = Store(path)
+    refused: list[bool] = []
+
+    def click() -> None:
+        with pytest.raises(QuarantineError):
+            release(other, firewall, MAC_A, now=T0 + 2 * MINUTE)
+        refused.append(True)
+
+    firewall.before_unblock = click
+    resync(store, firewall, now=T0 + 2 * MINUTE)
+    other.close()
+    assert refused == [True] and _addresses(store) == (IP_B, None, "active")
+
+
+@pytest.mark.parametrize("during", ["blocked", "listed", "unblock"])
+def test_new_disconnect_on_a_reassigned_address_survives(
+    store: Store, path: Path, monkeypatch: pytest.MonkeyPatch, during: str
+) -> None:
+    """Während des Laufs wird A freigegeben und B, der neue Inhaber der Adresse, getrennt."""
+    firewall = Firewall()
+    disconnect(store, firewall, _known(store), now=T0)
+    _seen(store, MAC_B, IP_A, T0 + MINUTE)
+    set_trust(store, MAC_B, TrustLevel.KNOWN)
+    incident_id, other = _incident(store, MAC_B), Store(path)
+    real, clicked = getattr(firewall, during), False
+
+    def hook(*args: Any) -> Any:
+        nonlocal clicked
+        found = real(*args)
+        if not clicked:
+            clicked = True
+            with contextlib.suppress(QuarantineError, TransitionError):
+                release(other, firewall, MAC_A, now=T0 + MINUTE)
+                disconnect(other, firewall, incident_id, now=T0 + MINUTE)
+        return found
+
+    monkeypatch.setattr(firewall, during, hook)
+    resync(store, firewall, now=T0 + MINUTE)
+    other.close()
+    _nothing_lost(store, firewall)
+    block = store.block(MAC_B)
+    assert clicked and store.block(MAC_A) is None
+    assert firewall.ips == ({IP_A} if block else set())
+
+
+@pytest.mark.parametrize("what", ["release", "resync"])
+def test_change_before_the_alias_is_read_is_no_missing_block(
+    store: Store, path: Path, monkeypatch: pytest.MonkeyPatch, what: str
+) -> None:
+    _moved(store, firewall := Firewall())
+    other, real, done = Store(path), firewall.blocked, False
+
+    def blocked() -> set[str]:
+        nonlocal done
+        if not done:
+            done = True
+            if what == "release":
+                release(other, firewall, MAC_A, now=T0 + MINUTE)
+            else:
+                resync(other, firewall, now=T0 + MINUTE)
+        return real()
+
+    monkeypatch.setattr(firewall, "blocked", blocked)
+    resync(store, firewall, now=T0 + MINUTE)
+    other.close()
+    assert _events(store, "block_missing") == 0
 
 
 def test_release_does_not_forget_an_address_added_meanwhile(store: Store, path: Path) -> None:

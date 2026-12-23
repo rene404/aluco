@@ -548,6 +548,7 @@ EN: dict[str, str] = {
     "{label} wieder freigegeben": "{label} released",
     "Gerät ist nicht getrennt": "Device is not disconnected",
     "Trennen nicht abgeschlossen": "Disconnect not completed",
+    "{n} Sperren ließen sich nicht prüfen": "{n} blocks could not be checked",
     "Die Firewall hat zu lange gebraucht – nicht gesperrt": (
         "The firewall took too long – not blocked"
     ),
