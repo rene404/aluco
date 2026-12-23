@@ -341,8 +341,8 @@ EN: dict[str, str] = {
         "Old data deleted: {domains} domains and {incidents} incidents."
     ),
     ", DNS-Statistik oder Laptop-Daten": ", DNS statistics or laptop data",
-    "Aus der Zeit vor Version 0.9.0 sind noch Daten gespeichert: {domains} Domains, {incidents} Vorfälle{other}. Sie sind ausgeblendet. Als bekannt eingestuft, erscheinen sie wieder, als IoT ohne Laptop-Daten, als Gast nur Treffer auf Bedrohungslisten. Als Firmengerät eingestuft, werden sie gelöscht.": (
-        "Data from before version 0.9.0 is still stored: {domains} domains, {incidents} "
+    "Zum Verhalten sind noch Daten gespeichert: {domains} Domains, {incidents} Vorfälle{other}. Sie sind ausgeblendet. Als bekannt eingestuft, erscheinen sie wieder, als IoT ohne Laptop-Daten, als Gast nur Treffer auf Bedrohungslisten. Als Firmengerät eingestuft, werden sie gelöscht.": (
+        "Behaviour data is still stored: {domains} domains, {incidents} "
         "incidents{other}. It is hidden. Classified as known, it reappears; as IoT, without "
         "laptop data; as guest, only threat list matches. Classifying it as a company device deletes it."
     ),

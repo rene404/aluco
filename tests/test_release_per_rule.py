@@ -500,3 +500,13 @@ def test_disconnect_message_is_recognised_in_both_languages(store: Store, langua
     set_trust(store, MAC_A, GUEST)
     [event] = store.events(device_mac=MAC_A)
     assert event.title.startswith("lab-host")
+
+
+def test_entry_matching_a_visible_and_a_hidden_incident_stays_hidden(store: Store) -> None:
+    ids = _setup(store, "bad_domain", "new_domain")
+    store._db.execute("UPDATE incidents SET title = 'Gleich' WHERE id > 0")
+    store._db.execute("UPDATE events SET title = 'Gleich'")
+    assert len(store.events(device_mac=MAC_A)) == len(ids)
+    set_trust(store, MAC_A, GUEST)
+    assert [i.rule for i in store.incidents()] == ["bad_domain"]
+    assert store.events(device_mac=MAC_A) == []
