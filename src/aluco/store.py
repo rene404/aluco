@@ -340,8 +340,8 @@ _DNS_RELEASED = f"mac IN (SELECT mac FROM devices WHERE trust IN ({_sql_list(DNS
 # Chronik: Vorfall-Ereignisse nennen z. B. angefragte Domains, speichern aber keine Regel. Bei
 # Geräten, für die nicht jede Regel freigegeben ist, bleibt nur sichtbar, was zu einem
 # sichtbaren und zu keinem ausgeblendeten Vorfall passt, dazu Meldungen zur Firewallsperre.
-# "disconnected" tragen zwei Ereignisse: die Meldung zur Sperre (ohne Vorfall im Titel) und
-# der Statuswechsel des Vorfalls. Deshalb zählt dort, ob ein ausgeblendeter Vorfall passt.
+# "disconnected" tragen zwei Ereignisse: der Statuswechsel des Vorfalls (Detail leer oder
+# Notiz) und die Meldung zur Sperre, erkennbar an der Adresse im Detail ("IP …").
 _RESTRICTED = _sql_list(t for t, rules in RELEASED_RULES.items() if rules != BEHAVIOUR_RULES)
 _EVENT_INCIDENT = """EXISTS (
     SELECT 1 FROM incidents
@@ -357,8 +357,9 @@ _HIDE_BEHAVIOUR_EVENTS = f"""NOT (
     AND tag NOT IN ('released', 'block_missing', 'block_protected', 'block_released',
                     'block_conflict', 'release_failed', 'disconnect_undone',
                     'disconnect_unfinished', 'follow_failed', 'move_unfinished')
+    AND NOT (tag = 'disconnected' AND detail LIKE 'IP %')
     AND ({_EVENT_INCIDENT.format(condition="NOT " + _VISIBLE)}
-         OR (tag != 'disconnected' AND NOT {_EVENT_INCIDENT.format(condition=_VISIBLE)}))
+         OR NOT {_EVENT_INCIDENT.format(condition=_VISIBLE)})
 )"""  # noqa: S608
 
 

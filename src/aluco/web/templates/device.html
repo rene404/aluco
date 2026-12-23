@@ -128,7 +128,7 @@
       <p role="status">{{ _("Altdaten gelöscht: {domains} Domains und {incidents} Vorfälle.", domains=forgot.split('-')[0], incidents=forgot.split('-')[1]) }}</p>
       {% elif legacy %}
       <div class="notice">
-        <p>{{ _("Aus der Zeit vor Version 0.9.0 sind noch Daten gespeichert: {domains} Domains, {incidents} Vorfälle{other}. Sie sind ausgeblendet und erscheinen wieder, wenn du das Gerät als bekannt, IoT oder Gast einstufst. Als Firmengerät eingestuft, werden sie gelöscht.", domains=legacy[0], incidents=legacy[1], other=_(", DNS-Statistik oder Laptop-Daten") if legacy[2] else "") }}</p>
+        <p>{{ _("Aus der Zeit vor Version 0.9.0 sind noch Daten gespeichert: {domains} Domains, {incidents} Vorfälle{other}. Sie sind ausgeblendet. Als bekannt eingestuft, erscheinen sie wieder, als IoT ohne Laptop-Daten, als Gast nur Treffer auf Bedrohungslisten. Als Firmengerät eingestuft, werden sie gelöscht.", domains=legacy[0], incidents=legacy[1], other=_(", DNS-Statistik oder Laptop-Daten") if legacy[2] else "") }}</p>
         <form method="post" action="/devices/{{ d.mac }}/forget" class="inline-form">
           <button type="submit" class="btn btn-danger" hx-confirm="{{ _('Altdaten von {label} endgültig löschen?', label=d.label) }}" hx-post="/devices/{{ d.mac }}/forget">{{ _("Altdaten löschen") }}</button>
         </form>

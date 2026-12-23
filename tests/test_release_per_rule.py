@@ -404,3 +404,99 @@ def test_hidden_incident_cannot_be_changed(store: Store) -> None:
     set_trust(store, MAC_A, IOT)
     with pytest.raises(KeyError):
         IncidentService(store).transition(incident_id, IncidentStatus.RESOLVED, at=utcnow())
+
+
+# --- Aus dem Review von #155 ----------------------------------------------------------
+
+
+OTHER = "00:00:5e:00:53:09"
+
+
+def test_hidden_incident_leaves_the_ai_queue_and_costs_no_budget(store: Store) -> None:
+    hidden = _setup(store, "agent_port")["agent_port"]
+    store.save_device(Device(mac=OTHER, first_seen=T0, last_seen=T0, trust=KNOWN))
+    second = IncidentService(store).ingest(
+        Finding(rule="bad_domain", severity=Severity.LOW, title="Zweiter", device_mac=OTHER,
+                key="second", details={"domain": "listed.example"}),
+        at=T0,
+    )  # fmt: skip
+    assert second is not None and second.id is not None
+    set_trust(store, MAC_A, IOT)
+    runner = Runner(store, [], [], notifier=None, assessor=Assessor(), ai_max_per_run=1)
+    assert runner.run_once(now=T0 + MINUTE).assessed == 1
+    assert store.ai_state(hidden) == (AiState.SKIPPED, 0)
+    assert store.assessment(second.id) is not None
+
+
+@pytest.mark.parametrize("trust", [UNKNOWN, IOT, GUEST], ids=str)
+def test_status_change_without_its_incident_stays_hidden(store: Store, trust: TrustLevel) -> None:
+    _setup(store)
+    for detail in ("", "Notiz: IP geprüft"):
+        store.add_event(
+            Event(id=None, at=T0, kind=EventKind.INCIDENT_STATUS, tag="disconnected",
+                  title="Vorfall getrennt: secret.example", detail=detail, device_mac=MAC_A)
+        )  # fmt: skip
+    set_trust(store, MAC_A, trust)
+    assert store.events(device_mac=MAC_A) == []
+
+
+@pytest.mark.parametrize("trust", [UNKNOWN, IOT, GUEST], ids=str)
+@pytest.mark.parametrize(
+    "tag",
+    ["released", "block_missing", "block_protected", "block_released", "block_conflict",
+     "release_failed", "disconnect_undone", "disconnect_unfinished", "follow_failed",
+     "move_unfinished"],
+)  # fmt: skip
+def test_firewall_messages_stay_visible(store: Store, tag: str, trust: TrustLevel) -> None:
+    _setup(store)
+    store.add_event(
+        Event(id=None, at=T0, kind=EventKind.INCIDENT_STATUS, tag=tag, title="Sperre",
+              device_mac=MAC_A)
+    )  # fmt: skip
+    set_trust(store, MAC_A, trust)
+    assert [e.tag for e in store.events(device_mac=MAC_A)] == [tag]
+
+
+def test_timeline_compares_only_incidents_of_the_same_device(store: Store) -> None:
+    """Gleicher Titel an einem anderen Gerät macht einen Eintrag nicht sichtbar."""
+    _setup(store, "bad_domain")
+    store.save_device(Device(mac=OTHER, first_seen=T0, last_seen=T0, trust=GUEST))
+    store.add_event(
+        Event(id=None, at=T0, kind=EventKind.INCIDENT, title=_title("bad_domain"),
+              device_mac=OTHER)
+    )  # fmt: skip
+    assert store.events(device_mac=OTHER) == []
+
+
+def test_old_assessment_of_a_hidden_incident_is_hidden(store: Store) -> None:
+    incident_id = _setup(store, "agent_port")["agent_port"]
+    store.save_assessment(_assessment(incident_id))
+    set_trust(store, MAC_A, IOT)
+    assert store.assessment(incident_id) is None and store.assessments() == {}
+
+
+def test_assessment_without_device_stays_visible(store: Store) -> None:
+    incident = IncidentService(store).ingest(
+        Finding(rule="new_device", severity=Severity.LOW, title="Ohne Gerät", device_mac=None,
+                key="none", details={}),
+        at=T0,
+    )  # fmt: skip
+    assert incident is not None and incident.id is not None
+    assert assess_incident(store, Assessor(), incident.id, T0) is not None
+    assert store.assessment(incident.id) is not None
+
+
+@pytest.mark.parametrize("language", ["de", "en"])
+def test_disconnect_message_is_recognised_in_both_languages(store: Store, language: str) -> None:
+    from aluco.i18n import get_language, set_language
+
+    before = get_language()
+    incident_id = _setup(store, "agent_port", hostname="lab-host")["agent_port"]
+    try:
+        set_language(language)
+        disconnect(store, Firewall(), incident_id, note="IP geprüft", now=T0)
+    finally:
+        set_language(before)
+    set_trust(store, MAC_A, GUEST)
+    [event] = store.events(device_mac=MAC_A)
+    assert event.title.startswith("lab-host")
