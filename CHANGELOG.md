@@ -7,6 +7,13 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versio
 ### Changed
 - **Aluco writes to the firewall only with `ALUCO_FIREWALL_WRITE=true`.** Before, setting `OPNSENSE_URL` was enough for Aluco to add and remove entries in the quarantine alias – when you disconnect a device, and on its own on every run when it checks the blocks. Now the default is read-only: the ARP table is still used, but Disconnect and Release are disabled and the runner does not touch the alias. **If you use OPNsense to disconnect devices, add `ALUCO_FIREWALL_WRITE=true` to `.env` after the update**, once you have checked the effect in a test network you are authorised to change (see `docs/opnsense.md`). An unknown value stops the start. **Blocks that already exist are no longer checked while writing is off**: if another device gets a blocked address, it stays without internet and Aluco does not report it. The runner logs an error at start while such blocks exist; the dashboard says why Disconnect and Release are not available.
 
+### Fixed
+- **A disconnect that fails or is interrupted no longer leaves an unknown entry in the firewall alias.** Aluco now records the block before it calls the firewall and takes its own entry back if a later step fails. What cannot be taken back at once is shown as "Disconnect not completed" and cleaned up by a later run.
+- **A device that is already disconnected with another address must be released first** before it can be disconnected again; the same applies to an address with a block recorded for another device. Before, the old address could stay blocked without a record. **After the update, compare the alias with the disconnected devices once** (see "Entries left behind by older versions" in `docs/opnsense.md`).
+- Release reports success only after the address is gone from the alias.
+
+No database change (schema v13). Before going back to an older version, make sure no device shows "Disconnect not completed" – older versions cannot read this state.
+
 ## [0.11.0] – 2026-12-20
 
 Detect DNS bypass (#82): devices that stop querying AdGuard, and laptops that resolve names past it. Laptop agent version 4. No database change (schema v13). **Update the agent on each Mac** (`sudo agent/install.sh [--traffic] <URL> <TOKEN>`) – older agents keep working, but without the process ID and, without `--traffic`, without the DNS bypass check.

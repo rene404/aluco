@@ -285,9 +285,10 @@ def event_tone(e: Event) -> str:
         "disk_low",
         "block_missing",
         "block_protected",
+        "disconnect_undone",
     ):
         return "sev-medium"
-    if e.tag in ("block_conflict", "release_failed"):
+    if e.tag in ("block_conflict", "release_failed", "disconnect_unfinished"):
         return "sev-high"
         return "sev-medium"
     if e.kind is EventKind.INVENTORY:

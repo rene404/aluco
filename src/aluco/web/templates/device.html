@@ -12,7 +12,11 @@
 {% if released %}<div class="card notice notice-ok" role="status">{{ _("Gerät wieder freigegeben.") }}</div>{% endif %}
 {% if block %}
 <section class="card notice notice-blocked" role="status">
+  {% if block.state == "pending" %}
+  <strong>{{ _("Trennen nicht abgeschlossen") }}</strong> – {{ _("Ob IP {ip} in der Firewall gesperrt ist, steht nicht fest. Aluco räumt das beim nächsten Abgleich auf.", ip=block.ip) }}
+  {% else %}
   <strong>{{ _("Getrennt seit {when}", when=rel(block.blocked_at)) }}</strong> – {{ _("IP {ip} ist in der Firewall gesperrt (kein Internet).", ip=block.ip) }}
+  {% endif %}
   {% if firewall_enabled %}
   <form method="post" action="/devices/{{ d.mac }}/release" class="inline-form">
     <button type="submit" class="btn" hx-confirm="{{ _('{label} wieder freigeben?', label=d.label) }}" hx-post="/devices/{{ d.mac }}/release" hx-target="body" hx-push-url="/devices/{{ d.mac }}?released=1">{{ _("Freigeben") }}</button>

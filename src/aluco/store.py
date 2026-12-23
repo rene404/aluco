@@ -322,7 +322,8 @@ _HIDE_BEHAVIOUR_EVENTS = f"""NOT (
     AND device_mac IS NOT NULL
     AND device_mac IN (SELECT mac FROM devices WHERE trust IN ({_NO_BEHAVIOUR_LIST}))
     AND tag NOT IN ('released', 'block_missing', 'block_protected', 'block_released',
-                    'block_conflict', 'release_failed')
+                    'block_conflict', 'release_failed', 'disconnect_undone',
+                    'disconnect_unfinished')
     AND NOT EXISTS (
         SELECT 1 FROM incidents i
         WHERE i.device_mac = events.device_mac
@@ -1086,6 +1087,35 @@ class Store:
             "INSERT INTO blocks (device_mac, ip, blocked_at, incident_id, origin) "
             "VALUES (?, ?, ?, ?, ?) ON CONFLICT(device_mac) DO UPDATE SET ip = excluded.ip",
             (mac, ip, _ts(at), incident_id, origin.value),
+        )
+
+    def put_block(
+        self,
+        mac: str,
+        ip: str,
+        at: datetime,
+        incident_id: int | None,
+        origin: BlockOrigin,
+        state: BlockState,
+    ) -> None:
+        """Vermerk vollständig setzen; ein bestehender Vermerk des Geräts wird ersetzt."""
+        self._db.execute(
+            "INSERT INTO blocks (device_mac, ip, blocked_at, incident_id, origin, state) "
+            "VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(device_mac) DO UPDATE SET "
+            "ip = excluded.ip, blocked_at = excluded.blocked_at, "
+            "incident_id = excluded.incident_id, origin = excluded.origin, state = excluded.state",
+            (mac, ip, _ts(at), incident_id, origin.value, state.value),
+        )
+
+    def confirm_block(self, mac: str, ip: str, at: datetime) -> bool:
+        """Unfertigen Vermerk bestätigen. False: Er ist inzwischen weg oder ein anderer."""
+        return (
+            self._db.execute(
+                "UPDATE blocks SET state = ? "
+                "WHERE device_mac = ? AND ip = ? AND blocked_at = ? AND state = ?",
+                (BlockState.ACTIVE.value, mac, ip, _ts(at), BlockState.PENDING.value),
+            ).rowcount
+            == 1
         )
 
     def block(self, mac: str) -> dict[str, object] | None:

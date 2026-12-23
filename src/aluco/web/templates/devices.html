@@ -34,7 +34,7 @@
         <span class="pill trust-{{ d.trust.value }}">{{ _(TRUST_DE[d.trust]) }}</span>
       </span>
       {% if d.mac in agents %}<span class="pill neutral agent-pill" title="{{ _('Laptop-Agent (osquery) aktiv') }}">{{ _("Agent") }}</span>{% endif %}
-      {% if d.mac in blocks %}<span class="pill-block sev-high">{{ _("Getrennt – kein Internet") }}</span>{% endif %}
+      {% if d.mac in blocks %}<span class="pill-block sev-high">{{ _("Trennen nicht abgeschlossen") if blocks[d.mac].state == "pending" else _("Getrennt – kein Internet") }}</span>{% endif %}
       {% if not has_dns_data(d) %}
       <span class="spark-empty small">{{ _("Nur passiv beobachtet – keine Aktivitätsdaten") }}</span>
       {% else %}
