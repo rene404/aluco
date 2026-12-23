@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -27,7 +27,7 @@ from aluco.model import (
     Severity,
     TrustLevel,
 )
-from aluco.policy import DNS_TRUST, NO_BEHAVIOUR
+from aluco.policy import AI_TRUST, DNS_TRUST, RELEASED_RULES
 
 SCHEMA_VERSION = 14
 
@@ -311,33 +311,55 @@ def _dt(value: str) -> datetime:
     return datetime.fromisoformat(value)
 
 
-# Verteidigung in der Tiefe (#112): Verhaltens-Vorfälle von Firmengeräten nie ausliefern,
-# auch wenn beim Umstellen etwas übrig geblieben wäre. Nur feste Regelnamen, keine Eingaben.
-_BEHAVIOUR_LIST = ",".join(f"'{r}'" for r in sorted(BEHAVIOUR_RULES))
-_NO_BEHAVIOUR_LIST = ",".join(f"'{t.value}'" for t in sorted(NO_BEHAVIOUR))
-# Firmengeräte (#112) und nicht eingestufte Geräte: Verhaltens-Vorfälle nie anzeigen.
-_HIDE_COMPANY_BEHAVIOUR = f"NOT (rule IN ({_BEHAVIOUR_LIST}) AND device_mac IN (SELECT mac FROM devices WHERE trust IN ({_NO_BEHAVIOUR_LIST})))"  # noqa: E501, S608
+# Vorfälle zu Verhalten nur ausliefern, solange die heutige Einstufung des Geräts sie freigibt
+# (``policy.may_use``) – auch wenn sie davor gespeichert wurden (#112, Herabstufung, Altdaten).
+# Nur feste Regel- und Stufennamen, keine Eingaben. In jeder Abfrage heißt die Tabelle
+# ``incidents``, damit der Verweis auf das Gerät eindeutig ist.
+def _sql_list(values: Iterable[str]) -> str:
+    return ",".join(f"'{v}'" for v in sorted(values)) or "NULL"
+
+
+_BEHAVIOUR_LIST = _sql_list(BEHAVIOUR_RULES)
+_RELEASED = " OR ".join(
+    f"(d.trust = '{trust.value}' AND incidents.rule IN ({_sql_list(rules)}))"
+    for trust, rules in RELEASED_RULES.items()
+    if rules
+)
+_VISIBLE = f"""(incidents.rule NOT IN ({_BEHAVIOUR_LIST}) OR EXISTS (
+    SELECT 1 FROM devices d WHERE d.mac = incidents.device_mac AND ({_RELEASED})
+))"""  # noqa: S608
+# KI-Bewertungen nur zu sichtbaren Vorfällen, und nur solange das Gerät für die KI freigegeben
+# ist: Der Text kann andere Vorfälle des Geräts erwähnen.
+_VISIBLE_ASSESSMENT = f"""incident_id IN (
+    SELECT id FROM incidents WHERE {_VISIBLE} AND (device_mac IS NULL OR device_mac IN (
+        SELECT mac FROM devices WHERE trust IN ({_sql_list(AI_TRUST)})))
+)"""  # noqa: S608
 # Auswertungen über alle Geräte (aktivste Geräte, meistblockierte Domains): nur Daten von
 # Geräten, deren DNS-Daten freigegeben sind – gespeicherte Altdaten anderer bleiben außen vor.
-_DNS_TRUST_LIST = ",".join(f"'{t.value}'" for t in sorted(DNS_TRUST))
-_DNS_RELEASED = f"mac IN (SELECT mac FROM devices WHERE trust IN ({_DNS_TRUST_LIST}))"  # noqa: S608
-# Chronik: Vorfall-Ereignisse nennen z. B. angefragte Domains. Für Firmengeräte und nicht
-# eingestufte Geräte bleibt nur sichtbar, was nachweislich kein Verhalten zeigt: Ereignisse
-# zu einem Vorfall ohne Verhaltensbezug ("neues Gerät") und Meldungen zur Firewallsperre.
+_DNS_RELEASED = f"mac IN (SELECT mac FROM devices WHERE trust IN ({_sql_list(DNS_TRUST)}))"  # noqa: S608
+# Chronik: Vorfall-Ereignisse nennen z. B. angefragte Domains, speichern aber keine Regel. Bei
+# Geräten, für die nicht jede Regel freigegeben ist, bleibt nur sichtbar, was zu einem
+# sichtbaren und zu keinem ausgeblendeten Vorfall passt, dazu Meldungen zur Firewallsperre.
+# "disconnected" tragen zwei Ereignisse: der Statuswechsel des Vorfalls (Detail leer oder
+# Notiz) und die Meldung zur Sperre, erkennbar an der Adresse im Detail ("IP …").
+_RESTRICTED = _sql_list(t for t, rules in RELEASED_RULES.items() if rules != BEHAVIOUR_RULES)
+_EVENT_INCIDENT = """EXISTS (
+    SELECT 1 FROM incidents
+    WHERE incidents.device_mac = events.device_mac
+      AND incidents.title != ''
+      AND instr(events.title, incidents.title) > 0
+      AND {condition}
+)"""
 _HIDE_BEHAVIOUR_EVENTS = f"""NOT (
     kind IN ('incident', 'incident_status')
     AND device_mac IS NOT NULL
-    AND device_mac IN (SELECT mac FROM devices WHERE trust IN ({_NO_BEHAVIOUR_LIST}))
+    AND device_mac IN (SELECT mac FROM devices WHERE trust IN ({_RESTRICTED}))
     AND tag NOT IN ('released', 'block_missing', 'block_protected', 'block_released',
                     'block_conflict', 'release_failed', 'disconnect_undone',
                     'disconnect_unfinished', 'follow_failed', 'move_unfinished')
-    AND NOT EXISTS (
-        SELECT 1 FROM incidents i
-        WHERE i.device_mac = events.device_mac
-          AND i.rule NOT IN ({_BEHAVIOUR_LIST})
-          AND i.title != ''
-          AND instr(events.title, i.title) > 0
-    )
+    AND NOT (tag = 'disconnected' AND detail LIKE 'IP %')
+    AND ({_EVENT_INCIDENT.format(condition="NOT " + _VISIBLE)}
+         OR NOT {_EVENT_INCIDENT.format(condition=_VISIBLE)})
 )"""  # noqa: S608
 
 
@@ -375,8 +397,10 @@ class Store:
             dest.close()
 
     @contextmanager
-    def transaction(self) -> Iterator[None]:
-        self._db.execute("BEGIN")
+    def transaction(self, *, immediate: bool = False) -> Iterator[None]:
+        """``immediate`` nimmt die Schreibsperre sofort: Was darin gelesen wird, ändert bis
+        zum Schreiben kein anderer Prozess."""
+        self._db.execute("BEGIN IMMEDIATE" if immediate else "BEGIN")
         try:
             yield
             self._db.execute("COMMIT")
@@ -638,7 +662,7 @@ class Store:
 
     def incident_by_id(self, incident_id: int) -> Incident | None:
         row = self._db.execute(
-            f"SELECT * FROM incidents WHERE id = ? AND {_HIDE_COMPANY_BEHAVIOUR}",  # noqa: S608
+            f"SELECT * FROM incidents WHERE id = ? AND {_VISIBLE}",  # noqa: S608
             (incident_id,),
         ).fetchone()
         return _incident(row) if row else None
@@ -650,7 +674,7 @@ class Store:
         return _incident(row) if row else None
 
     def incidents(self, statuses: frozenset[IncidentStatus] | None = None) -> list[Incident]:
-        sql = f"SELECT * FROM incidents WHERE {_HIDE_COMPANY_BEHAVIOUR}"  # noqa: S608
+        sql = f"SELECT * FROM incidents WHERE {_VISIBLE}"  # noqa: S608
         params: tuple[str, ...] = ()
         if statuses:
             sql += f" AND status IN ({','.join('?' * len(statuses))})"
@@ -831,12 +855,15 @@ class Store:
 
     def assessment(self, incident_id: int) -> Assessment | None:
         row = self._db.execute(
-            "SELECT * FROM ai_assessments WHERE incident_id = ?", (incident_id,)
+            f"SELECT * FROM ai_assessments WHERE incident_id = ? AND {_VISIBLE_ASSESSMENT}",  # noqa: S608
+            (incident_id,),
         ).fetchone()
         return _assessment(row) if row else None
 
     def assessments(self) -> dict[int, Assessment]:
-        rows = self._db.execute("SELECT * FROM ai_assessments").fetchall()
+        rows = self._db.execute(
+            f"SELECT * FROM ai_assessments WHERE {_VISIBLE_ASSESSMENT}"  # noqa: S608
+        ).fetchall()
         return {r["incident_id"]: _assessment(r) for r in rows}
 
     def delete_device_assessments(self, mac: str) -> int:

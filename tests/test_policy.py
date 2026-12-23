@@ -6,7 +6,7 @@ from typing import Any
 import pytest
 
 from aluco.model import STALE_AFTER, Device, TrustLevel
-from aluco.policy import NO_BEHAVIOUR, Action, allows, disconnect_refusal, may_record
+from aluco.policy import RELEASED_RULES, Action, allows, disconnect_refusal, may_use
 from aluco.store import Store
 from tests.conftest import IP_A, IP_B, MAC_A, MAC_B, T0
 
@@ -49,7 +49,7 @@ RECORD: dict[str, set[TrustLevel]] = {
 @pytest.mark.parametrize("trust", list(TrustLevel), ids=str)
 def test_record_matrix(rule: str, trust: TrustLevel) -> None:
     device = Device(mac=MAC_A, first_seen=T0, last_seen=T0, trust=trust)
-    assert may_record(device, rule) is (trust in RECORD[rule])
+    assert may_use(device, rule) is (trust in RECORD[rule])
 
 
 def test_record_matrix_covers_every_rule() -> None:
@@ -59,15 +59,15 @@ def test_record_matrix_covers_every_rule() -> None:
 
 
 def test_behaviour_without_a_known_device_is_never_recorded() -> None:
-    assert may_record(None, "bad_domain") is False
-    assert may_record(None, "new_device") is True
+    assert may_use(None, "bad_domain") is False
+    assert may_use(None, "new_device") is True
 
 
 def test_unclassified_and_company_devices_are_released_for_nothing() -> None:
     for trust in (TrustLevel.UNKNOWN, TrustLevel.COMPANY):
         device = Device(mac=MAC_A, first_seen=T0, last_seen=T0, trust=trust)
         assert not any(allows(device, action) for action in Action)
-    assert {TrustLevel.UNKNOWN, TrustLevel.COMPANY} == NO_BEHAVIOUR
+        assert RELEASED_RULES[trust] == frozenset()
 
 
 def test_a_new_device_is_not_released() -> None:

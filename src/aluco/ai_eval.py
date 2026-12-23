@@ -125,10 +125,12 @@ def load_cases(path: Path | None = None) -> list[Case]:
                 trust=TrustLevel(dev.get("trust", "unknown")),
                 online=dev.get("online"),
             )
-            if not may_assess(device):
-                # Gleiche Prüfung wie im Betrieb: nicht eingestufte, Gast- und Firmengeräte
-                # bekommt die KI nie zu sehen – solche Fälle würden nur Kosten verursachen.
-                raise CaseError(f"{cid}: Geräte mit trust={device.trust.value} werden nie bewertet")
+            if not may_assess(device, rule):
+                # Gleiche Prüfung wie im Betrieb: Was die KI nie zu sehen bekommt (z. B. Gäste,
+                # Agent-Vorfälle eines IoT-Geräts), würde nur Kosten verursachen.
+                raise CaseError(
+                    f"{cid}: Vorfälle {rule} bei trust={device.trust.value} werden nie bewertet"
+                )
         incident = Incident(
             id=None,
             fingerprint=f"eval:{cid}",
