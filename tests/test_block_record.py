@@ -643,7 +643,160 @@ def test_new_address_already_in_the_alias_keeps_foreign_origin(store: Store) -> 
     assert block is not None and block["origin"] is BlockOrigin.PREEXISTING
 
 
+def test_second_click_that_fails_keeps_the_block_of_the_first(store: Store, path: Path) -> None:
+    """Beide lesen den leeren Alias. Der erste trennt, der zweite scheitert am Vorfallstatus."""
+    incident_id = _known(store)
+    other = Store(path)
+
+    class Late(Firewall):
+        first = True
+
+        def blocked(self) -> set[str]:
+            found = super().blocked()
+            if self.first:
+                self.first = False
+                disconnect(other, self, incident_id, now=T0)
+            return found
+
+        def listed(self) -> set[str]:
+            return set(self.ips)
+
+    firewall = Late()
+    with pytest.raises(TransitionError):
+        disconnect(store, firewall, incident_id, now=T0 + MINUTE)
+    other.close()
+    block = store.block(MAC_A)
+    assert firewall.ips == {IP_A} and ("unblock", IP_A) not in firewall.calls
+    assert block is not None and block["state"] == "active"
+
+
+def test_failed_attempt_does_not_restore_a_record_on_an_address_now_used(
+    store: Store, path: Path
+) -> None:
+    _known(store)
+    store.save_block(MAC_A, IP_A, T0, None, BlockOrigin.ALUCO)  # im Alias nicht mehr vorhanden
+    _seen(store, MAC_A, IP_B, T0 + MINUTE)
+    _seen(store, MAC_B, IP_A, T0 + MINUTE)
+    set_trust(store, MAC_B, TrustLevel.KNOWN)
+    mine, theirs = _incident(store, MAC_A, "zweiter"), _incident(store, MAC_B)
+    firewall = Firewall()
+    other = Store(path)
+
+    def meanwhile() -> None:
+        firewall.before_block = lambda: None
+        disconnect(other, firewall, theirs, now=T0 + MINUTE)
+        raise AdapterError("Zeitüberschreitung")
+
+    firewall.before_block = meanwhile
+    with pytest.raises(AdapterError):
+        disconnect(store, firewall, mine, now=T0 + MINUTE)
+    other.close()
+    assert firewall.ips == {IP_A} and set(store.blocks()) == {MAC_B}
+
+
+def test_failed_release_keeps_the_record_while_the_address_is_saved(store: Store) -> None:
+    """Aus der Firewall schon weg, aber noch gespeichert: erst entfernen, dann vergessen."""
+    firewall = Firewall()
+    disconnect(store, firewall, _known(store), now=T0)
+    _seen(store, MAC_A, IP_A, T0 + MINUTE, online=False)
+    _seen(store, MAC_B, IP_A, T0 + 2 * MINUTE)
+    store.set_block_state(MAC_A, BlockState.RELEASE_FAILED)
+    firewall.ips, firewall.saved = set(), {IP_A}
+    firewall.before_unblock = _raise(AdapterError("Firewall nicht erreichbar"))
+    first = resync(store, firewall, now=LATER)
+    assert len(first.warnings) == 1 and first.released == []
+    block = store.block(MAC_A)
+    assert block is not None and block["state"] == "release_failed"
+    assert block["blocked_at"] == T0  # die Anzeige „getrennt seit“ bleibt richtig
+    firewall.before_unblock = lambda: None
+    assert resync(store, firewall, now=LATER).released
+    assert firewall.saved == set() and store.block(MAC_A) is None
+
+
+@pytest.mark.parametrize("where", ["listed", "before_unblock"])
+def test_disconnect_while_a_failed_release_is_finished_keeps_its_block(
+    store: Store, path: Path, where: str
+) -> None:
+    """Der Abgleich löst die alte Sperre auf, während dasselbe Gerät neu getrennt wird."""
+    incident_id = _known(store)
+    store.put_block(MAC_A, IP_A, T0, None, BlockOrigin.ALUCO, BlockState.RELEASE_FAILED)
+    other = Store(path)
+    outcome: list[str] = []
+
+    class Hooked(Firewall):
+        def listed(self) -> set[str]:
+            if where == "listed" and not outcome:
+                click()
+            return super().listed()
+
+    firewall = Hooked()
+    if where == "before_unblock":
+        firewall.saved = {IP_A}
+        firewall.before_unblock = lambda: click()
+
+    def click() -> None:
+        outcome.append("läuft")
+        try:
+            disconnect(other, firewall, incident_id, now=LATER)
+            outcome.append("getrennt")
+        except TransitionError:
+            outcome.append("abgelehnt")
+
+    resync(store, firewall, now=LATER)
+    other.close()
+    blocked = firewall.ips == {IP_A} and store.block(MAC_A) is not None
+    assert outcome[-1] in ("getrennt", "abgelehnt")
+    assert blocked is (outcome[-1] == "getrennt")
+
+
+def test_foreign_saved_entry_of_a_legacy_record_survives_a_crash(store: Store) -> None:
+    _known(store)
+    store.save_block(MAC_A, IP_A, T0, None)  # Herkunft ungeklärt
+    firewall = Firewall()
+    firewall.saved = {IP_A}
+    firewall.before_block = _raise(Crash())
+    with pytest.raises(Crash):
+        disconnect(store, firewall, _incident(store, MAC_A, "zweiter"), now=T0)
+    resync(store, firewall, now=LATER)
+    assert firewall.saved == {IP_A} and store.block(MAC_A) is None
+
+
 # --- Freigeben und Anzeige -------------------------------------------------------------------
+
+
+def test_unfinished_disconnect_can_be_released_after_the_waiting_time(store: Store) -> None:
+    _unfinished(store, firewall := Firewall())
+    with pytest.raises(QuarantineError, match="gerade getrennt"):
+        release(store, firewall, MAC_A, now=T0 + MINUTE)
+    release(store, firewall, MAC_A, now=LATER)
+    assert firewall.ips == set() and store.block(MAC_A) is None
+    assert _events(store, "released") == 1
+
+
+def test_only_the_matching_record_is_claimed_confirmed_or_deleted(store: Store) -> None:
+    _known(store)
+    store.put_block(MAC_A, IP_A, T0, None, BlockOrigin.ALUCO, BlockState.PENDING)
+    before = store.block(MAC_A)
+    for ip, at in ((IP_B, T0), (IP_A, T0 + MINUTE)):
+        assert not store.claim_block(MAC_A, ip, at, LATER)
+        assert not store.confirm_block(MAC_A, ip, at)
+        assert not store.delete_block(MAC_A, ip, at)
+    store.set_block_state(MAC_A, BlockState.CONFLICT)  # ein unfertiger bleibt unfertig
+    assert store.block(MAC_A) == before
+    assert store.claim_block(MAC_A, IP_A, T0, LATER)
+    assert store.confirm_block(MAC_A, IP_A, LATER)
+    assert not store.claim_block(MAC_A, IP_A, LATER, LATER)  # nicht mehr unfertig
+    assert store.delete_block(MAC_A, IP_A, LATER) and store.block(MAC_A) is None
+
+
+def test_release_reports_a_record_that_was_replaced_meanwhile(store: Store) -> None:
+    firewall = Firewall()
+    disconnect(store, firewall, _known(store), now=T0)
+    newer = (MAC_A, IP_A, T0 + MINUTE, None, BlockOrigin.ALUCO, BlockState.PENDING)
+    firewall.after_unblock = lambda: store.put_block(*newer)
+    with pytest.raises(QuarantineError, match="geändert"):
+        release(store, firewall, MAC_A, now=T0 + MINUTE)
+    assert store.block(MAC_A) is not None and _events(store, "released") == 0
 
 
 def test_failed_release_keeps_the_record(store: Store) -> None:

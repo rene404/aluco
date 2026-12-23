@@ -1118,14 +1118,21 @@ class Store:
             == 1
         )
 
-    def claim_pending(self, mac: str, ip: str, at: datetime, now: datetime) -> bool:
-        """Unfertigen Vermerk übernehmen: Die Wartezeit beginnt neu, andere lassen ihn so lange
-        in Ruhe. False: Er ist inzwischen weg oder ein anderer."""
+    def claim_block(
+        self,
+        mac: str,
+        ip: str,
+        at: datetime,
+        now: datetime,
+        state: BlockState = BlockState.PENDING,
+    ) -> bool:
+        """Vermerk zum Aufräumen übernehmen: Er gilt als unfertig, die Wartezeit beginnt neu,
+        und andere lassen ihn so lange in Ruhe. False: Er ist inzwischen weg oder ein anderer."""
         return (
             self._db.execute(
-                "UPDATE blocks SET blocked_at = ? "
+                "UPDATE blocks SET blocked_at = ?, state = ? "
                 "WHERE device_mac = ? AND ip = ? AND blocked_at = ? AND state = ?",
-                (_ts(now), mac, ip, _ts(at), BlockState.PENDING.value),
+                (_ts(now), BlockState.PENDING.value, mac, ip, _ts(at), state.value),
             ).rowcount
             == 1
         )

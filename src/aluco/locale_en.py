@@ -554,8 +554,8 @@ EN: dict[str, str] = {
     "Aluco räumt das in einem der nächsten Läufe auf.": (
         "Aluco cleans this up on one of the next runs."
     ),
-    "{label} wird gerade getrennt – in einigen Minuten erneut freigeben": (
-        "{label} is being disconnected – release it again in a few minutes"
+    "{label} wird gerade getrennt oder aufgeräumt – in einigen Minuten erneut freigeben": (
+        "{label} is being disconnected or cleaned up – try to release it again in a few minutes"
     ),
     "Die Sperre von {label} hat sich währenddessen geändert – Seite neu laden": (
         "The block of {label} changed in the meantime – reload the page"

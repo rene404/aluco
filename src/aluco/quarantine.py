@@ -88,12 +88,14 @@ def disconnect(
         if not blocked:
             # Noch einmal lesen: Bis zum Vermerk konnte eine Freigabe die Adresse entfernen.
             # Ab jetzt ändert kein anderer Ablauf von Aluco etwas an ihr.
-            current = _origin(previous, device.ip, blocker.listed())
+            present = blocker.listed()
+            current = _origin(previous, device.ip, present)
             if current is not origin:
                 origin = current
                 with store.transaction():
                     store.set_block_origin(device.mac, device.ip, now, origin)
-            called = True
+            # Stand sie schon da, stammt der Eintrag nicht von diesem Aufruf: nicht zurücknehmen.
+            called = device.ip not in present
             blocker.block(device.ip)
         with store.transaction():
             unchanged = (
@@ -198,7 +200,12 @@ def _undo(
         return
     with store.transaction():
         # Ein früherer Vermerk kommt zurück, auch ein unfertiger – den räumt ``resync`` auf.
-        if store.delete_block(mac, ip, at) and previous is not None:
+        # Nicht, wenn inzwischen ein anderes Gerät mit dessen Adresse getrennt ist.
+        if (
+            store.delete_block(mac, ip, at)
+            and previous is not None
+            and all(b["ip"] != previous["ip"] for b in store.blocks().values())
+        ):
             store.put_block(
                 mac,
                 previous["ip"],
@@ -219,10 +226,11 @@ def release(store: Any, blocker: Blocker, mac: str, now: datetime | None = None)
     device = store.device(mac)
     label = device.label if device else mac
     if block["state"] is BlockState.PENDING:
-        if now - at < PENDING_GRACE or not store.claim_pending(mac, ip, at, now):
+        if now - at < PENDING_GRACE or not store.claim_block(mac, ip, at, now):
             raise QuarantineError(
                 _(
-                    "{label} wird gerade getrennt – in einigen Minuten erneut freigeben",
+                    "{label} wird gerade getrennt oder aufgeräumt – in einigen Minuten erneut "
+                    "freigeben",
                     label=label,
                 )
             )
@@ -304,7 +312,7 @@ def resync(store: Any, blocker: Blocker, now: datetime | None = None) -> SyncRes
         label = device.label if device else mac
         if block["state"] is BlockState.PENDING:
             # Vor dem Firewall-Aufruf übernehmen: Ein neues Trennen oder Freigeben wartet dann.
-            if now - block["blocked_at"] < PENDING_GRACE or not store.claim_pending(
+            if now - block["blocked_at"] < PENDING_GRACE or not store.claim_block(
                 mac, ip, block["blocked_at"], now
             ):
                 if reported.get(mac) == "disconnect_unfinished":
@@ -327,8 +335,21 @@ def resync(store: Any, blocker: Blocker, now: datetime | None = None) -> SyncRes
             continue
         if ip not in active:
             if block["state"] is BlockState.RELEASE_FAILED:
-                # Das Entfernen ist doch durchgegangen.
-                if _forget(store, block, label, now):
+                # Nicht mehr wirksam, aber vielleicht noch gespeichert. Erst übernehmen: Ein
+                # neues Trennen desselben Geräts wartet dann und verliert seine Sperre nicht.
+                at = block["blocked_at"]
+                if not store.claim_block(mac, ip, at, now, BlockState.RELEASE_FAILED):
+                    continue
+                if not _remove(blocker, ip):
+                    with store.transaction():
+                        if store.delete_block(mac, ip, now):
+                            store.put_block(
+                                mac, ip, at, block["incident_id"], block["origin"], block["state"]
+                            )
+                    holder = store.device_by_ip(ip)
+                    other = holder.label if holder else _("ein anderes Gerät")
+                    flag(mac, label, ip, "release_failed", other)
+                elif _forget(store, {**block, "blocked_at": now}, label, now):
                     result.released.append(f"{label}: {ip}")
             else:
                 flag(mac, label, ip, "block_missing")
