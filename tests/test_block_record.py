@@ -20,6 +20,7 @@ from aluco.engine import Engine
 from aluco.incidents import IncidentService, TransitionError
 from aluco.model import (
     BlockOrigin,
+    BlockState,
     DeviceSighting,
     Incident,
     IncidentStatus,
@@ -42,10 +43,13 @@ class Crash(BaseException):
 class Firewall:
     def __init__(self, *present: str) -> None:
         self.ips = set(present)
+        self.saved: set[str] = set()  # nur gespeichert, in der Firewall noch nicht wirksam
         self.calls: list[tuple[str, str]] = []
         self.down = False
         self.before_block: Callable[[], None] = lambda: None
         self.after_block: Callable[[], None] = lambda: None
+        self.before_unblock: Callable[[], None] = lambda: None
+        self.after_unblock: Callable[[], None] = lambda: None
 
     def block(self, ip: str) -> None:
         self.calls.append(("block", ip))
@@ -57,11 +61,17 @@ class Firewall:
     def unblock(self, ip: str) -> None:
         self.calls.append(("unblock", ip))
         self._check()
+        self.before_unblock()
         self.ips.discard(ip)
+        self.saved.discard(ip)
+        self.after_unblock()
 
     def blocked(self) -> set[str]:
         self._check()
         return set(self.ips)
+
+    def listed(self) -> set[str]:
+        return self.blocked() | self.saved
 
     def _check(self) -> None:
         if self.down:
@@ -106,6 +116,16 @@ def _known(store: Store, mac: str = MAC_A, ip: str = IP_A) -> int:
     _seen(store, mac, ip)
     set_trust(store, mac, TrustLevel.KNOWN)
     return _incident(store, mac)
+
+
+def _unfinished(store: Store, firewall: Firewall) -> int:
+    """Das Trennen von MAC_A brach nach dem Eintragen ab."""
+    incident_id = _known(store)
+    firewall.after_block = _raise(Crash())
+    with pytest.raises(Crash):
+        disconnect(store, firewall, incident_id, now=T0)
+    firewall.after_block = lambda: None
+    return incident_id
 
 
 def _raise(error: BaseException) -> Callable[[], None]:
@@ -254,7 +274,8 @@ def test_cleanup_that_fails_is_reported_once_and_retried(store: Store) -> None:
     assert resync(store, stuck, now=LATER + MINUTE).warnings == []
     block = store.block(MAC_A)
     assert block is not None and block["state"] == "pending"
-    resync(store, firewall, now=LATER + 2 * MINUTE)
+    assert resync(store, stuck, now=LATER + 6 * MINUTE).warnings == []  # nicht erneut melden
+    resync(store, firewall, now=LATER + 12 * MINUTE)
     assert firewall.ips == set() and store.block(MAC_A) is None
 
 
@@ -271,19 +292,203 @@ def test_cleanup_is_urgent_when_a_company_device_holds_the_address(store: Store)
     assert firewall.ips == set() and store.block(MAC_A) is None
 
 
+def test_waiting_time_is_five_minutes(store: Store) -> None:
+    _unfinished(store, firewall := Firewall())
+    resync(store, firewall, now=T0 + 5 * MINUTE - timedelta(seconds=1))
+    assert store.block(MAC_A) is not None and firewall.ips == {IP_A}
+    resync(store, firewall, now=T0 + 5 * MINUTE)
+    assert store.block(MAC_A) is None and firewall.ips == set()
+
+
+def test_entry_that_is_only_saved_is_cleaned_up_too(store: Store) -> None:
+    """Gespeichert, aber noch nicht wirksam: Nach einem Neuladen wäre das Gerät gesperrt."""
+    _unfinished(store, firewall := Firewall())
+    firewall.ips, firewall.saved = set(), {IP_A}
+    resync(store, firewall, now=LATER)
+    assert firewall.saved == set() and store.block(MAC_A) is None
+
+
+def test_foreign_entry_that_is_only_saved_survives_a_failed_disconnect(store: Store) -> None:
+    incident_id = _known(store)
+    firewall = Firewall()
+    firewall.saved = {IP_A}
+    firewall.before_block = _raise(AdapterError("Zeitüberschreitung"))
+    with pytest.raises(AdapterError):
+        disconnect(store, firewall, incident_id, now=T0)
+    assert firewall.saved == {IP_A} and store.block(MAC_A) is None
+
+
+@pytest.mark.parametrize("present", [False, True], ids=["frei", "fremder-eintrag"])
+def test_cleanup_message_says_whether_the_address_is_still_blocked(
+    store: Store, present: bool
+) -> None:
+    firewall = Firewall(*((IP_A,) if present else ()))
+    _unfinished(store, firewall)
+    set_trust(store, MAC_A, TrustLevel.GUEST)
+    resync(store, firewall, now=LATER)
+    [event] = [e for e in store.events(limit=50) if e.tag == "disconnect_undone"]
+    assert ("nicht von Aluco" in (event.detail or "")) is present
+
+
+@pytest.mark.parametrize("stuck", [False, True], ids=["erledigt", "gescheitert"])
+def test_cleanup_messages_stay_visible_for_unclassified_devices(store: Store, stuck: bool) -> None:
+    _unfinished(store, firewall := Firewall())
+    set_trust(store, MAC_A, TrustLevel.UNKNOWN)
+    if stuck:
+        firewall.before_unblock = _raise(AdapterError("Firewall nicht erreichbar"))
+    resync(store, firewall, now=LATER)
+    assert _events(store, "disconnect_unfinished" if stuck else "disconnect_undone") == 1
+
+
+def test_error_while_taking_back_does_not_hide_the_first_one(store: Store) -> None:
+    incident_id = _known(store)
+    firewall = Firewall()
+    firewall.after_block = _raise(AdapterError("Zeitüberschreitung"))
+    firewall.before_unblock = _raise(RuntimeError("zweiter Fehler"))
+    with pytest.raises(AdapterError, match="Zeitüberschreitung"):
+        disconnect(store, firewall, incident_id, now=T0)
+    assert store.block(MAC_A) is not None and firewall.ips == {IP_A}
+
+
+def test_removal_without_effect_keeps_the_record(store: Store) -> None:
+    class Ignoring(Firewall):
+        def unblock(self, ip: str) -> None:
+            self.calls.append(("unblock", ip))
+
+    _unfinished(store, firewall := Ignoring())
+    assert len(resync(store, firewall, now=LATER).warnings) == 1
+    assert store.block(MAC_A) is not None and firewall.ips == {IP_A}
+
+
 # --- Zwei Prozesse ------------------------------------------------------------------------
 
 
-def test_release_while_disconnecting_leaves_nothing_behind(store: Store, path: Path) -> None:
+def test_release_while_disconnecting_is_refused(store: Store, path: Path) -> None:
     incident_id = _known(store)
     firewall = Firewall()
     other = Store(path)
-    firewall.before_block = lambda: release(other, firewall, MAC_A, now=T0)
+
+    def click() -> None:
+        with pytest.raises(QuarantineError, match="gerade getrennt"):
+            release(other, firewall, MAC_A, now=T0)
+
+    firewall.before_block = click
+    disconnect(store, firewall, incident_id, now=T0)
+    other.close()
+    assert firewall.ips == {IP_A} and store.block(MAC_A) is not None
+
+
+@pytest.mark.parametrize("where", ["before_unblock", "after_unblock"])
+def test_disconnect_during_cleanup_is_refused(store: Store, path: Path, where: str) -> None:
+    """Sonst nähme das Aufräumen die neue Sperre mit weg oder löschte ihren Vermerk."""
+    incident_id = _unfinished(store, firewall := Firewall())
+    other = Store(path)
+    refused: list[bool] = []
+
+    def click() -> None:
+        with pytest.raises(TransitionError, match="gerade getrennt"):
+            disconnect(other, firewall, incident_id, now=LATER)
+        refused.append(True)
+
+    setattr(firewall, where, click)
+    resync(store, firewall, now=LATER)
+    other.close()
+    assert refused == [True] and firewall.ips == set() and store.blocks() == {}
+    assert _status(store, incident_id) is IncidentStatus.NEW
+
+
+def test_cleanup_leaves_a_record_alone_that_changed_meanwhile(store: Store, path: Path) -> None:
+    incident_id = _unfinished(store, firewall := Firewall())
+    other = Store(path)
+
+    class Slow(Firewall):
+        def blocked(self) -> set[str]:  # resync hat die Vermerke schon gelesen
+            found = super().blocked()
+            if not self.calls:
+                disconnect(other, firewall, incident_id, now=LATER)
+                self.calls.append(("done", ""))
+            return found
+
+    slow = Slow(*firewall.ips)
+    assert resync(store, slow, now=LATER).warnings == []
+    other.close()
+    block = store.block(MAC_A)
+    assert ("unblock", IP_A) not in slow.calls
+    assert block is not None and block["state"] == "active"
+
+
+def test_release_does_not_delete_a_newer_record(store: Store, path: Path) -> None:
+    firewall = Firewall()
+    disconnect(store, firewall, _known(store), now=T0)
+    second = _incident(store, MAC_A, "zweiter")
+    other = Store(path)
+
+    def again() -> None:
+        firewall.after_unblock = lambda: None
+        disconnect(other, firewall, second, now=T0 + MINUTE)
+
+    firewall.after_unblock = again
+    with pytest.raises(QuarantineError):
+        release(store, firewall, MAC_A, now=T0 + MINUTE)
+    other.close()
+    assert firewall.ips == {IP_A} and store.block(MAC_A) is not None
+
+
+def test_release_between_check_and_record_does_not_fake_a_foreign_origin(
+    store: Store, path: Path
+) -> None:
+    firewall = Firewall()
+    disconnect(store, firewall, _known(store), now=T0)
+    second = _incident(store, MAC_A, "zweiter")
+    other = Store(path)
+
+    class Stale(Firewall):
+        """Die erste Antwort ist beim Eintreffen schon veraltet."""
+
+        first = True
+
+        def listed(self) -> set[str]:
+            found = super().listed()
+            if self.first:
+                self.first = False
+                release(other, self, MAC_A, now=T0)
+            return found
+
+    stale = Stale(*firewall.ips)
+    disconnect(store, stale, second, now=T0 + MINUTE)
+    other.close()
+    block = store.block(MAC_A)
+    assert stale.ips == {IP_A} and block is not None
+    assert block["origin"] is BlockOrigin.ALUCO
+
+
+def test_disconnect_whose_record_was_replaced_touches_nothing(store: Store) -> None:
+    incident_id = _known(store)
+    firewall = Firewall()
+    newer = (MAC_A, IP_A, T0 + MINUTE, None, BlockOrigin.ALUCO, BlockState.PENDING)
+    firewall.after_block = lambda: store.put_block(*newer)
     with pytest.raises(TransitionError):
         disconnect(store, firewall, incident_id, now=T0)
-    other.close()
-    assert firewall.ips == set() and store.block(MAC_A) is None
-    assert _status(store, incident_id) is IncidentStatus.NEW
+    block = store.block(MAC_A)
+    assert block is not None and block["blocked_at"] == T0 + MINUTE
+    assert ("unblock", IP_A) not in firewall.calls
+
+
+def test_entry_is_recorded_again_when_the_record_vanished(store: Store) -> None:
+    incident_id = _known(store)
+    firewall = Firewall()
+
+    def vanish() -> None:
+        store._db.execute("DELETE FROM blocks")
+        firewall.down = True
+
+    firewall.after_block = vanish
+    with pytest.raises(TransitionError):
+        disconnect(store, firewall, incident_id, now=T0)
+    _all_recorded(store, firewall)
+    firewall.down = False
+    resync(store, firewall, now=LATER)
+    assert firewall.ips == set() and store.blocks() == {}
 
 
 def test_resync_does_not_disturb_a_running_disconnect(store: Store, path: Path) -> None:
@@ -363,6 +568,16 @@ def test_second_incident_of_a_disconnected_device(store: Store) -> None:
     assert store.block(MAC_A) == before and firewall.ips == {IP_A}
 
 
+def test_second_incident_blocks_again_when_the_entry_is_only_saved(store: Store) -> None:
+    firewall = Firewall()
+    disconnect(store, firewall, _known(store), now=T0)
+    firewall.ips, firewall.saved = set(), {IP_A}  # gespeichert, aber nicht wirksam
+    disconnect(store, firewall, _incident(store, MAC_A, "zweiter"), now=T0 + MINUTE)
+    block = store.block(MAC_A)
+    assert firewall.ips == {IP_A} and block is not None
+    assert block["origin"] is BlockOrigin.ALUCO and block["state"] == "active"
+
+
 @pytest.mark.parametrize("ip", [IP_A, IP_B], ids=["gleiche-adresse", "neue-adresse"])
 def test_disconnect_again_after_the_entry_was_removed_by_hand(store: Store, ip: str) -> None:
     _known(store)
@@ -417,6 +632,17 @@ def test_address_recorded_for_another_device_is_refused(store: Store) -> None:
     assert firewall.ips == {IP_A} and set(store.blocks()) == {MAC_A}
 
 
+def test_new_address_already_in_the_alias_keeps_foreign_origin(store: Store) -> None:
+    """Der frühere Vermerk gilt einer anderen Adresse und sagt über diese nichts aus."""
+    _known(store)
+    store.save_block(MAC_A, IP_A, T0, None, BlockOrigin.ALUCO)  # im Alias nicht mehr vorhanden
+    firewall = Firewall(IP_B)
+    _seen(store, MAC_A, IP_B, T0 + MINUTE)
+    disconnect(store, firewall, _incident(store, MAC_A, "zweiter"), now=T0 + MINUTE)
+    block = store.block(MAC_A)
+    assert block is not None and block["origin"] is BlockOrigin.PREEXISTING
+
+
 # --- Freigeben und Anzeige -------------------------------------------------------------------
 
 
@@ -465,3 +691,9 @@ def test_unfinished_disconnect_is_shown_as_such(store: Store, path: Path) -> Non
         assert "Trennen nicht abgeschlossen" in page
         assert "kein Internet" not in page
     assert "/release" in client.get(f"/devices/{MAC_A}").text
+    assert "räumt das" in client.get(f"/devices/{MAC_A}").text
+
+    client = TestClient(create_app(WebConfig(db_path=path, password="x" * 12)))
+    client.post("/login", data={"password": "x" * 12}, headers={"Origin": "http://testserver"})
+    page = client.get(f"/devices/{MAC_A}").text
+    assert "Trennen nicht abgeschlossen" in page and "räumt das" not in page

@@ -1118,6 +1118,24 @@ class Store:
             == 1
         )
 
+    def claim_pending(self, mac: str, ip: str, at: datetime, now: datetime) -> bool:
+        """Unfertigen Vermerk übernehmen: Die Wartezeit beginnt neu, andere lassen ihn so lange
+        in Ruhe. False: Er ist inzwischen weg oder ein anderer."""
+        return (
+            self._db.execute(
+                "UPDATE blocks SET blocked_at = ? "
+                "WHERE device_mac = ? AND ip = ? AND blocked_at = ? AND state = ?",
+                (_ts(now), mac, ip, _ts(at), BlockState.PENDING.value),
+            ).rowcount
+            == 1
+        )
+
+    def set_block_origin(self, mac: str, ip: str, at: datetime, origin: BlockOrigin) -> None:
+        self._db.execute(
+            "UPDATE blocks SET origin = ? WHERE device_mac = ? AND ip = ? AND blocked_at = ?",
+            (origin.value, mac, ip, _ts(at)),
+        )
+
     def block(self, mac: str) -> dict[str, object] | None:
         r = self._db.execute("SELECT * FROM blocks WHERE device_mac = ?", (mac,)).fetchone()
         return _block(r) if r else None
@@ -1126,10 +1144,21 @@ class Store:
         return {r["device_mac"]: _block(r) for r in self._db.execute("SELECT * FROM blocks")}
 
     def set_block_state(self, mac: str, state: BlockState) -> None:
-        self._db.execute("UPDATE blocks SET state = ? WHERE device_mac = ?", (state.value, mac))
+        """Zustand einer bestehenden Sperre; ein unfertiger Vermerk bleibt unfertig."""
+        self._db.execute(
+            "UPDATE blocks SET state = ? WHERE device_mac = ? AND state != ?",
+            (state.value, mac, BlockState.PENDING.value),
+        )
 
-    def delete_block(self, mac: str) -> int:
-        return self._db.execute("DELETE FROM blocks WHERE device_mac = ?", (mac,)).rowcount
+    def delete_block(self, mac: str, ip: str, at: datetime) -> bool:
+        """Genau diesen Vermerk löschen. False: Er ist inzwischen weg oder ein anderer."""
+        return (
+            self._db.execute(
+                "DELETE FROM blocks WHERE device_mac = ? AND ip = ? AND blocked_at = ?",
+                (mac, ip, _ts(at)),
+            ).rowcount
+            == 1
+        )
 
     # --- Lesepositionen der Datenquellen ------------------------------------------
 

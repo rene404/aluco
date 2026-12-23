@@ -548,9 +548,21 @@ EN: dict[str, str] = {
     "{label} wieder freigegeben": "{label} released",
     "Gerät ist nicht getrennt": "Device is not disconnected",
     "Trennen nicht abgeschlossen": "Disconnect not completed",
-    "Ob IP {ip} in der Firewall gesperrt ist, steht nicht fest. Aluco räumt das beim nächsten Abgleich auf.": (
-        "It is not certain whether IP {ip} is blocked in the firewall. Aluco cleans this up "
-        "on one of the next runs."
+    "Ob IP {ip} in der Firewall gesperrt ist, steht nicht fest.": (
+        "It is not certain whether IP {ip} is blocked in the firewall."
+    ),
+    "Aluco räumt das in einem der nächsten Läufe auf.": (
+        "Aluco cleans this up on one of the next runs."
+    ),
+    "{label} wird gerade getrennt – in einigen Minuten erneut freigeben": (
+        "{label} is being disconnected – release it again in a few minutes"
+    ),
+    "Die Sperre von {label} hat sich währenddessen geändert – Seite neu laden": (
+        "The block of {label} changed in the meantime – reload the page"
+    ),
+    "Das Trennen wurde nicht abgeschlossen. IP {ip} steht weiter im Quarantäne-Alias und bleibt gesperrt. Der Eintrag stammt nicht von Aluco. Zum Aufheben dort von Hand entfernen.": (
+        "The disconnect was not completed. IP {ip} is still in the quarantine alias and stays "
+        "blocked. Aluco did not add this entry. To lift it, remove it there by hand."
     ),
     "{label} ist schon mit der Adresse {ip} getrennt – erst freigeben, dann neu trennen": (
         "{label} is already disconnected with address {ip} – release it first, then disconnect again"
@@ -573,9 +585,9 @@ EN: dict[str, str] = {
         "does not count as disconnected. Disconnect it again if needed."
     ),
     "{label}: Trennen nicht abgeschlossen": "{label}: disconnect not completed",
-    "IP {ip} steht vielleicht noch im Quarantäne-Alias und ließ sich nicht entfernen. Aluco versucht es im nächsten Lauf erneut.": (
+    "IP {ip} steht vielleicht noch im Quarantäne-Alias und ließ sich nicht entfernen. Aluco versucht es in einigen Minuten erneut.": (
         "IP {ip} may still be in the quarantine alias and could not be removed. Aluco tries "
-        "again on the next run."
+        "again in a few minutes."
     ),
     "Gerät nicht im Inventar – Trennen nicht möglich": "Device not in inventory – cannot disconnect",
     "Vorfall ohne Gerät kann nicht getrennt werden": "An incident without a device cannot be disconnected",
