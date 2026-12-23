@@ -239,6 +239,11 @@ EN: dict[str, str] = {
         "Protected list or company device – never disconnected"
     ),
     "Braucht die Firewall (Stufe 1)": "Needs the firewall (stage 1)",
+    "Schreiben in die Firewall ist aus (ALUCO_FIREWALL_WRITE)": "Writing to the firewall is off (ALUCO_FIREWALL_WRITE)",
+    "Freigeben geht nur mit ALUCO_FIREWALL_WRITE=true. Den Eintrag nicht von Hand in OPNsense entfernen – Aluco würde die Sperre weiter führen.": (
+        "Releasing needs ALUCO_FIREWALL_WRITE=true. Do not remove the entry in OPNsense by hand – "
+        "Aluco would keep the block on record."
+    ),
     "Unbekannter Status": "Unknown status",
     "Trennen muss bestätigt werden": "Disconnecting must be confirmed",
     "Trennen fehlgeschlagen: {error}": "Disconnecting failed: {error}",

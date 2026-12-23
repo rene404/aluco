@@ -5,6 +5,7 @@ from __future__ import annotations
 import datetime as dt
 import hashlib
 import json
+import logging
 import ssl
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -398,6 +399,192 @@ def test_firewall_settings() -> None:
     )
     assert fw.enabled and fw.alias == "aluco_quarantine"
     assert "geheim-123" not in repr(fw)
+
+
+# --- Schreiben in die Firewall nur mit ausdrücklicher Freigabe ------------------------
+
+FW_ENV = {
+    "OPNSENSE_URL": "https://192.0.2.1",
+    "OPNSENSE_API_KEY": "k",
+    "OPNSENSE_API_SECRET": "s",
+    "OPNSENSE_CERT_SHA256": "a" * 64,
+}
+
+
+def test_firewall_write_is_off_by_default() -> None:
+    fw = firewall_settings_from_env(FW_ENV)
+    assert fw.enabled and fw.write is False and fw.can_write is False
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [("true", True), ("TRUE", True), ("1", True), ("yes", True), ("false", False), ("0", False)],
+)
+def test_firewall_write_values(raw: str, expected: bool) -> None:
+    fw = firewall_settings_from_env(FW_ENV | {"ALUCO_FIREWALL_WRITE": raw})
+    assert fw.write is expected and fw.can_write is expected
+
+
+def test_firewall_write_typo_stops_start() -> None:
+    # Ein Tippfehler darf nicht still wie „aus" (oder „an") wirken.
+    with pytest.raises(ConfigError, match="ALUCO_FIREWALL_WRITE"):
+        firewall_settings_from_env(FW_ENV | {"ALUCO_FIREWALL_WRITE": "ture"})
+
+
+def test_firewall_write_needs_a_firewall() -> None:
+    fw = firewall_settings_from_env({"ALUCO_FIREWALL_WRITE": "true"})
+    assert fw.enabled is False and fw.can_write is False
+
+
+def test_runner_without_write_reads_arp_but_never_gets_a_blocker(tmp_path: Path) -> None:
+    from aluco.config import Config
+    from aluco.runner import build_runner
+
+    store = Store(tmp_path / "a.db")
+    runner = build_runner(Config(firewall=firewall_settings_from_env(FW_ENV)), store)
+    assert runner._blocker is None  # kein resync, kein block/unblock
+    assert any(isinstance(s, OPNsense) for s in runner._device_sources)  # ARP bleibt
+
+    cfg = Config(firewall=firewall_settings_from_env(FW_ENV | {"ALUCO_FIREWALL_WRITE": "true"}))
+    assert isinstance(build_runner(cfg, store)._blocker, OPNsense)
+    store.close()
+
+
+def _web_with_firewall(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, write: str
+) -> tuple[TestClient, int, FakeBlocker]:
+    """Dashboard mit konfigurierter Firewall; der echte Adapter wird durch eine Attrappe ersetzt."""
+    import aluco.runner
+
+    fake = FakeBlocker()
+    monkeypatch.setattr(aluco.runner, "build_firewall", lambda fw: fake)
+    path = tmp_path / "a.db"
+    s = Store(path)
+    iid = _incident_for(s)
+    s.close()
+    fw = firewall_settings_from_env(FW_ENV | {"ALUCO_FIREWALL_WRITE": write})
+    client = TestClient(
+        create_app(WebConfig(db_path=path, password="x" * 12, firewall=fw)),
+        follow_redirects=False,
+    )
+    client.post("/login", data={"password": "x" * 12}, headers={"Origin": "http://testserver"})
+    return client, iid, fake
+
+
+def test_dashboard_without_write_never_touches_the_firewall(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client, iid, fake = _web_with_firewall(tmp_path, monkeypatch, "false")
+    assert "hx-confirm" not in client.get("/incidents").text  # kein aktiver Trennen-Knopf
+    r = client.post(
+        f"/incidents/{iid}/status", data={"status": "disconnected", "confirm": "ja"}, headers=H
+    )
+    assert r.status_code == 400 and fake.ips == set()
+
+    fake.ips.add(IP_A)  # Eintrag, den jemand anderes gesetzt hat
+    r = client.post(f"/devices/{MAC_A}/release", headers=H)
+    assert r.status_code == 400 and fake.ips == {IP_A}
+
+
+class RecordingBlocker(FakeBlocker):
+    """Merkt sich jeden Aufruf – auch lesende."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.calls: list[str] = []
+
+    def block(self, ip: str) -> None:
+        self.calls.append(f"block {ip}")
+        super().block(ip)
+
+    def unblock(self, ip: str) -> None:
+        self.calls.append(f"unblock {ip}")
+        super().unblock(ip)
+
+    def blocked(self) -> set[str]:
+        self.calls.append("blocked")
+        return super().blocked()
+
+
+def _offline(env: dict[str, str]) -> Any:
+    """Runner-Konfiguration ohne Feeds und KI – der Test lädt nichts aus dem Netz."""
+    from aluco.config import Config
+
+    return Config(firewall=firewall_settings_from_env(env), threat_feeds="off", nrd_feeds="off")
+
+
+def test_runner_without_write_never_calls_the_firewall_and_warns_about_blocks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    import aluco.runner
+    from aluco.runner import build_runner
+
+    store = Store(tmp_path / "a.db")
+    disconnect(store, FakeBlocker(), _incident_for(store))  # Sperre aus der Zeit vor dem Update
+    fake = RecordingBlocker()
+    fake.ips.add(IP_A)
+    monkeypatch.setattr(aluco.runner, "build_firewall", lambda fw: fake)
+    env = FW_ENV | {"OPNSENSE_ARP": "false"}
+    with caplog.at_level("WARNING", logger="aluco.runner"):
+        runner = build_runner(_offline(env), store)
+    errors = [r.getMessage() for r in caplog.records if r.levelno == logging.ERROR]
+    assert len(errors) == 1 and "1 Sperre(n)" in errors[0]
+    assert "ALUCO_FIREWALL_WRITE=true setzen" in errors[0]
+    assert any(
+        r.levelno == logging.WARNING and "nur lesen" in r.getMessage() for r in caplog.records
+    )
+
+    runner.run_once(now=T0)
+    assert fake.calls == [] and fake.ips == {IP_A}  # weder gelesen noch geschrieben
+
+    fake.calls.clear()
+    caplog.clear()
+    env |= {"ALUCO_FIREWALL_WRITE": "true"}
+    build_runner(_offline(env), store).run_once(now=T0)
+    assert "blocked" in fake.calls  # mit Freigabe läuft der Abgleich
+    assert "Sperre(n)" not in caplog.text and "nur lesen" not in caplog.text
+    store.close()
+
+
+def test_blocks_without_any_firewall_name_both_settings(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    from aluco.runner import build_runner
+
+    store = Store(tmp_path / "a.db")
+    disconnect(store, FakeBlocker(), _incident_for(store))  # Firewall später aus der .env entfernt
+    with caplog.at_level("WARNING", logger="aluco.runner"):
+        build_runner(_offline({}), store)
+    errors = [r.getMessage() for r in caplog.records if r.levelno == logging.ERROR]
+    assert len(errors) == 1 and "OPNSENSE_* und ALUCO_FIREWALL_WRITE=true" in errors[0]
+    store.close()
+
+
+def test_dashboard_read_only_says_why(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    client, iid, fake = _web_with_firewall(tmp_path, monkeypatch, "false")
+    assert "ALUCO_FIREWALL_WRITE" in client.get("/incidents").text
+    assert "Braucht die Firewall" not in client.get("/incidents").text
+    r = client.post(
+        f"/incidents/{iid}/status", data={"status": "disconnected", "confirm": "ja"}, headers=H
+    )
+    assert "ALUCO_FIREWALL_WRITE" in r.text
+
+    s = Store(tmp_path / "a.db")
+    s.save_block(MAC_A, IP_A, T0, iid, BlockOrigin.ALUCO)
+    s.close()
+    page = client.get(f"/devices/{MAC_A}").text
+    assert "ALUCO_FIREWALL_WRITE=true" in page and "/release" not in page
+    r = client.post(f"/devices/{MAC_A}/release", headers=H)
+    assert r.status_code == 400 and "ALUCO_FIREWALL_WRITE" in r.text
+    assert fake.ips == set()  # die Firewall wurde nie berührt
+
+
+def test_dashboard_with_write_disconnects(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    client, iid, fake = _web_with_firewall(tmp_path, monkeypatch, "true")
+    r = client.post(
+        f"/incidents/{iid}/status", data={"status": "disconnected", "confirm": "ja"}, headers=H
+    )
+    assert r.status_code == 200 and fake.ips == {IP_A}
 
 
 def _web(tmp_path: Path, blocker: Any, **device: Any) -> tuple[TestClient, int]:

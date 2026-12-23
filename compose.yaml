@@ -91,6 +91,7 @@ services:
       OPNSENSE_CERT_SHA256: ${OPNSENSE_CERT_SHA256:-}
       OPNSENSE_CA_FILE: ${OPNSENSE_CA_FILE:-}
       OPNSENSE_ALIAS: ${OPNSENSE_ALIAS:-aluco_quarantine}
+      ALUCO_FIREWALL_WRITE: ${ALUCO_FIREWALL_WRITE:-false}
       OPNSENSE_ARP: ${OPNSENSE_ARP:-true}
     volumes:
       # Ordner muss dem Benutzer 10001 gehören (siehe docs/stage-0.md)
@@ -140,6 +141,7 @@ services:
       OPNSENSE_CERT_SHA256: ${OPNSENSE_CERT_SHA256:-}
       OPNSENSE_CA_FILE: ${OPNSENSE_CA_FILE:-}
       OPNSENSE_ALIAS: ${OPNSENSE_ALIAS:-aluco_quarantine}
+      ALUCO_FIREWALL_WRITE: ${ALUCO_FIREWALL_WRITE:-false}
     volumes:
       - ${ALUCO_DATA_DIR:-./data}/aluco:/data
     healthcheck:

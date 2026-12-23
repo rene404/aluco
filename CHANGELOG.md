@@ -2,6 +2,11 @@
 
 Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions follow [SemVer](https://semver.org/).
 
+## [Unreleased]
+
+### Changed
+- **Aluco writes to the firewall only with `ALUCO_FIREWALL_WRITE=true`.** Before, setting `OPNSENSE_URL` was enough for Aluco to add and remove entries in the quarantine alias – when you disconnect a device, and on its own on every run when it checks the blocks. Now the default is read-only: the ARP table is still used, but Disconnect and Release are disabled and the runner does not touch the alias. **If you use OPNsense to disconnect devices, add `ALUCO_FIREWALL_WRITE=true` to `.env` after the update**, once you have checked the effect in a test network you are authorised to change (see `docs/opnsense.md`). An unknown value stops the start. **Blocks that already exist are no longer checked while writing is off**: if another device gets a blocked address, it stays without internet and Aluco does not report it. The runner logs an error at start while such blocks exist; the dashboard says why Disconnect and Release are not available.
+
 ## [0.11.0] – 2026-12-20
 
 Detect DNS bypass (#82): devices that stop querying AdGuard, and laptops that resolve names past it. Laptop agent version 4. No database change (schema v13). **Update the agent on each Mac** (`sudo agent/install.sh [--traffic] <URL> <TOKEN>`) – older agents keep working, but without the process ID and, without `--traffic`, without the DNS bypass check.

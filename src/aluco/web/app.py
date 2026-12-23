@@ -189,7 +189,7 @@ def create_app(
 ) -> Starlette:
     """``assessor``/``blocker``: für Tests; sonst aus der Konfiguration erzeugt."""
     i18n.set_language(cfg.language)
-    if blocker is None and cfg.firewall.enabled:
+    if blocker is None and cfg.firewall.can_write:  # ohne ALUCO_FIREWALL_WRITE nur lesen
         from aluco.runner import build_firewall
 
         blocker = build_firewall(cfg.firewall)
@@ -197,6 +197,8 @@ def create_app(
         from aluco.ai import build_assessor
 
         assessor = build_assessor(cfg.ai)
+    # OPNsense eingerichtet, Schreiben aber aus: eigener Hinweis statt „Braucht die Firewall“.
+    firewall_read_only = blocker is None and cfg.firewall.enabled
     sessions = Sessions(cfg.session_hours * 3600)
     throttle = LoginThrottle()
     tz = ZoneInfo(cfg.timezone)
@@ -227,6 +229,7 @@ def create_app(
         explain=views.explain,
         ai_enabled=assessor is not None,
         firewall_enabled=blocker is not None,
+        firewall_read_only=firewall_read_only,
         may_disconnect=lambda d: allows(d, Action.DISCONNECT),
         has_dns_data=lambda d: allows(d, Action.DNS_CAPTURE),
     )
@@ -406,7 +409,12 @@ def create_app(
         if new_status is IncidentStatus.DISCONNECTED:
             # Nur mit Firewall und ausdrücklicher Bestätigung – nie ein Schein-Status.
             if blocker is None:
-                return PlainTextResponse(i18n._("Braucht die Firewall (Stufe 1)"), status_code=400)
+                reason = (
+                    i18n._("Schreiben in die Firewall ist aus (ALUCO_FIREWALL_WRITE)")
+                    if firewall_read_only
+                    else i18n._("Braucht die Firewall (Stufe 1)")
+                )
+                return PlainTextResponse(reason, status_code=400)
             if form.get("confirm") != "ja":
                 return PlainTextResponse(i18n._("Trennen muss bestätigt werden"), status_code=400)
 
@@ -627,7 +635,12 @@ def create_app(
     async def device_release(request: Request) -> Response:
         """Getrenntes Gerät wieder freigeben."""
         if blocker is None:
-            return PlainTextResponse(i18n._("Keine Firewall eingerichtet"), status_code=400)
+            reason = (
+                i18n._("Schreiben in die Firewall ist aus (ALUCO_FIREWALL_WRITE)")
+                if firewall_read_only
+                else i18n._("Keine Firewall eingerichtet")
+            )
+            return PlainTextResponse(reason, status_code=400)
         try:
             mac = normalize_mac(request.path_params["mac"])
         except ValueError:

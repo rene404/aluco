@@ -92,10 +92,17 @@ class FirewallSettings:
     ca_file: str | None = None
     alias: str = "aluco_quarantine"
     arp: bool = True
+    # Sperren und Freigeben in der Firewall nur mit ALUCO_FIREWALL_WRITE=true; sonst nur lesen.
+    write: bool = False
 
     @property
     def enabled(self) -> bool:
         return bool(self.url)
+
+    @property
+    def can_write(self) -> bool:
+        """Darf Aluco Adressen in den Alias eintragen oder daraus entfernen?"""
+        return self.enabled and self.write
 
 
 # Stehen statt eines Programmnamens, wenn osquery keinen Prozess zuordnen kann (#88).
@@ -188,6 +195,7 @@ def firewall_settings_from_env(env: Mapping[str, str] | None = None) -> Firewall
         ca_file=get("OPNSENSE_CA_FILE"),
         alias=get("OPNSENSE_ALIAS") or "aluco_quarantine",
         arp=(get("OPNSENSE_ARP") or "true").lower() in {"1", "true", "yes"},
+        write=_firewall_write(get("ALUCO_FIREWALL_WRITE")),
     )
     if fw.enabled:
         if not fw.url or not fw.url.startswith("https://"):
@@ -197,6 +205,18 @@ def firewall_settings_from_env(env: Mapping[str, str] | None = None) -> Firewall
         if not (fw.cert_sha256 or fw.ca_file):
             raise ConfigError("OPNsense: OPNSENSE_CERT_SHA256 oder OPNSENSE_CA_FILE angeben")
     return fw
+
+
+def _firewall_write(raw: str | None) -> bool:
+    """Ein Tippfehler stoppt den Start – er soll nicht still wie „aus" oder „an" wirken."""
+    value = (raw or "false").lower()
+    if value in {"1", "true", "yes"}:
+        return True
+    if value in {"0", "false", "no"}:
+        return False
+    raise ConfigError(
+        f"ALUCO_FIREWALL_WRITE muss true oder false sein (auch 1/0, yes/no), nicht {raw!r}"
+    )
 
 
 def db_path_from_env(env: Mapping[str, str] | None = None) -> Path:
