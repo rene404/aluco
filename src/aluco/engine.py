@@ -79,7 +79,7 @@ class Engine:
         now = now or utcnow()
         result = RunResult()
         with self._store.transaction():
-            for s in sightings:
+            for s in self._one_per_device(sightings):
                 self._process_sighting(s, now, result, evaluate=not learn_only)
             for q in queries:
                 self._process_query(q, now, result, evaluate=not learn_only)
@@ -99,6 +99,43 @@ class Engine:
                 )
         return result
 
+    def _one_per_device(self, sightings: Iterable[DeviceSighting]) -> list[DeviceSighting]:
+        """Je Gerät eine Sichtung, auch wenn mehrere Quellen es melden oder es mehrere Adressen hat.
+
+        Nacheinander verarbeitet, verlöre das Gerät bei jedem Widerspruch kurz seine Adresse,
+        und ``ip_since`` begänne in jedem Lauf neu. Online geht vor offline, bei der Adresse die
+        letzte Quelle; nennt sie mehrere, bleibt die bisherige.
+        """
+        by_mac: dict[str, list[tuple[int, DeviceSighting]]] = {}
+        for i, s in enumerate(sightings):
+            by_mac.setdefault(s.mac, []).append((i, s))
+        merged = []
+        for mac, all_seen in by_mac.items():
+            if len(all_seen) == 1:
+                merged.append(all_seen[0])
+                continue
+            states = {s.online for _i, s in all_seen}
+            online = True if True in states else False if False in states else None
+            valid = [(i, s) for i, s in all_seen if online is not True or s.online]
+            with_ip = [(i, s) for i, s in valid if s.ip]
+            position, chosen = (with_ip or valid)[-1]
+            known = self._store.device(mac)
+            for i, s in with_ip:
+                if known is not None and s.ip == known.ip and s.source == chosen.source:
+                    position, chosen = i, s
+            hostnames = [s.hostname for _i, s in all_seen if s.hostname]
+            vendors = [s.vendor for _i, s in all_seen if s.vendor]
+            chosen = replace(
+                chosen,
+                at=max(s.at for _i, s in valid if s.ip == chosen.ip),
+                online=online,
+                hostname=hostnames[-1] if hostnames else None,
+                vendor=vendors[0] if vendors else None,
+            )
+            merged.append((position, chosen))
+        merged.sort(key=lambda entry: entry[0])
+        return [s for _i, s in merged]
+
     def _process_sighting(
         self, s: DeviceSighting, now: datetime, result: RunResult, *, evaluate: bool
     ) -> None:
@@ -108,9 +145,16 @@ class Engine:
             for rule in self._device_rules:
                 for finding in rule.check(s, known):
                     self._ingest(finding, now, result)
-        if s.online is False and s.ip and self._held_by_online_device(s.ip, s.mac):
+        former_ip = None
+        holder = self._online_holder(s.ip, s.mac) if s.online is False and s.ip else None
+        if holder is not None:
             # Die Quelle nennt für ein Gerät, das offline ist, nur die letzte bekannte Adresse.
-            # Die nimmt sie dem Gerät nicht weg, das sie jetzt benutzt.
+            # Die nimmt sie dem Gerät nicht weg, das sie jetzt benutzt. Aber bis zu dieser
+            # Sichtung hielt sie das andere Gerät.
+            former_ip = s.ip
+            until = min(s.at, now)
+            if holder.ip_since is not None and holder.ip_since < until:
+                self._store.save_device(replace(holder, ip_since=until))
             s = replace(s, ip=None)
         if known is None:
             result.new_devices += 1
@@ -152,10 +196,15 @@ class Engine:
         if device.ip:
             self._store.release_ip(device.ip, device.mac, s.at)
         self._store.save_device(device)
+        if former_ip and device.mac not in {d.mac for d in self._store.former_holders(former_ip)}:
+            self._store.note_former_ip(device.mac, former_ip, s.at)  # schützt vor dem Trennen
 
-    def _held_by_online_device(self, ip: str, mac: str) -> bool:
+    def _online_holder(self, ip: str, mac: str) -> Device | None:
+        """Das andere Gerät, das ``ip`` hält und nicht offline ist."""
         holder = self._store.device_by_ip(ip)
-        return holder is not None and holder.mac != mac and holder.online is not False
+        if holder is None or holder.mac == mac or holder.online is False:
+            return None
+        return holder
 
     def _agent_reported_recently(self, mac: str, now: datetime) -> bool:
         agent = self._store.agent(mac)
@@ -240,8 +289,9 @@ def _held_since(
     """
     if not device.ip or device.online is False:
         return None
+    seen_at = min(s.at, now)  # die Uhr der Quelle kann vorgehen
     if known is None:
-        return s.at
+        return seen_at
     if (
         known.ip == device.ip
         and known.ip_since is not None
@@ -251,4 +301,4 @@ def _held_since(
     if s.online is False:
         return None  # nur der Agent meldet sich noch, die Adresse belegt er nicht
     # Ohne neuere Sichtung ist die Adresse erst ab jetzt belegt.
-    return s.at if s.at > known.last_seen else now
+    return seen_at if s.at > known.last_seen else now
