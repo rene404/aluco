@@ -237,6 +237,35 @@ def test_migration_v14_keeps_blocks_and_adds_no_second_address(tmp_path: Path) -
     s.close()
 
 
+def test_migration_v15_starts_with_the_last_sighting(tmp_path: Path) -> None:
+    """v14 → v15: Adresse belegt ab der letzten Sichtung, offline oder ohne Adresse gar nicht."""
+    path = tmp_path / "old.db"
+    s = Store(path)
+    seen = T0 + timedelta(days=3)
+    rows: list[tuple[str, str | None, bool | None, datetime | None]] = [
+        ("00:00:5e:00:53:a1", IP_A, True, seen),
+        ("00:00:5e:00:53:a2", IP_B, None, seen),
+        ("00:00:5e:00:53:a3", "192.0.2.30", False, None),
+        ("00:00:5e:00:53:a4", None, True, None),
+    ]
+    for mac, ip, online, _ in rows:
+        s.save_device(Device(mac=mac, first_seen=T0, last_seen=seen, ip=ip, online=online))
+    s._db.execute("ALTER TABLE devices DROP COLUMN ip_since")
+    s._db.execute("PRAGMA user_version = 14")
+    before = "\n".join(s._db.iterdump())
+    s.close()
+
+    s = Store(path)
+    for mac, ip, online, since in rows:
+        device = s.device(mac)
+        assert device is not None and (device.ip, device.online) == (ip, online)
+        assert device.ip_since == since
+    s._db.execute("ALTER TABLE devices DROP COLUMN ip_since")
+    s._db.execute("PRAGMA user_version = 14")
+    assert "\n".join(s._db.iterdump()) == before
+    s.close()
+
+
 def test_block_origin_is_set_once(store: Store) -> None:
     store.save_device(Device(mac=MAC_A, first_seen=T0, last_seen=T0, ip=IP_A))
     store.save_block(MAC_A, IP_A, T0, None, BlockOrigin.ALUCO)
