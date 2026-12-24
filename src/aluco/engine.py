@@ -9,6 +9,7 @@ from datetime import datetime, timedelta
 from aluco.i18n import _, ngettext
 from aluco.incidents import IncidentService
 from aluco.model import (
+    STALE_AFTER,
     Device,
     DeviceSighting,
     DnsQuery,
@@ -18,6 +19,7 @@ from aluco.model import (
     Incident,
     IncidentStatus,
     address_confirmed,
+    held_address_at,
     is_local_name,
     utcnow,
 )
@@ -44,6 +46,7 @@ class RunResult:
     new_devices: int = 0
     queries_seen: int = 0
     queries_unmatched: int = 0  # Client-IP keinem Gerät zuordenbar
+    queries_unproven: int = 0  # davon: älter als die belegte Zuordnung der Adresse
     incidents: list[Incident] = field(default_factory=list)  # neu oder aktualisiert
     alerts: list[Incident] = field(default_factory=list)  # neu oder wieder geöffnet → melden
 
@@ -105,6 +108,10 @@ class Engine:
             for rule in self._device_rules:
                 for finding in rule.check(s, known):
                     self._ingest(finding, now, result)
+        if s.online is False and s.ip and self._held_by_online_device(s.ip, s.mac):
+            # Die Quelle nennt für ein Gerät, das offline ist, nur die letzte bekannte Adresse.
+            # Die nimmt sie dem Gerät nicht weg, das sie jetzt benutzt.
+            s = replace(s, ip=None)
         if known is None:
             result.new_devices += 1
             device = Device(
@@ -141,9 +148,14 @@ class Engine:
                             device_mac=device.mac,
                         )
                     )
+        device = replace(device, ip_since=_held_since(known, device, s, now))
         if device.ip:
             self._store.release_ip(device.ip, device.mac, s.at)
         self._store.save_device(device)
+
+    def _held_by_online_device(self, ip: str, mac: str) -> bool:
+        holder = self._store.device_by_ip(ip)
+        return holder is not None and holder.mac != mac and holder.online is not False
 
     def _agent_reported_recently(self, mac: str, now: datetime) -> bool:
         agent = self._store.agent(mac)
@@ -156,8 +168,11 @@ class Engine:
         result.queries_seen += 1
         device = self._store.device_by_ip(q.client_ip)
         # Nur sicher zuordnen: Ein Gerät, das offline ist oder lange nicht gesehen wurde,
-        # hat die IP womöglich schon abgegeben (DHCP) – z. B. an ein Firmengerät.
-        if device is not None and not address_confirmed(device, q.at):
+        # hat die IP womöglich schon abgegeben (DHCP) – z. B. an ein Firmengerät. Und vor
+        # ``ip_since`` hielt sie womöglich ein anderes (Rückstand nach einem AdGuard-Ausfall).
+        if device is not None and not held_address_at(device, q.at):
+            if address_confirmed(device, q.at):
+                result.queries_unproven += 1
             device = None
         if device is None:
             result.queries_unmatched += 1
@@ -213,3 +228,27 @@ class Engine:
                     severity=incident.severity,
                 )
             )
+
+
+def _held_since(
+    known: Device | None, device: Device, s: DeviceSighting, now: datetime
+) -> datetime | None:
+    """Seit wann ``device`` seine Adresse ohne Unterbrechung hält (``None`` = nicht belegt).
+
+    Beginnt neu bei neuer Adresse, nach einer Offline-Phase und nach einer Lücke zwischen zwei
+    Sichtungen, in der die Adresse unbemerkt ein anderes Gerät gehabt haben kann.
+    """
+    if not device.ip or device.online is False:
+        return None
+    if known is None:
+        return s.at
+    if (
+        known.ip == device.ip
+        and known.ip_since is not None
+        and s.at - known.last_seen <= STALE_AFTER
+    ):
+        return known.ip_since
+    if s.online is False:
+        return None  # nur der Agent meldet sich noch, die Adresse belegt er nicht
+    # Ohne neuere Sichtung ist die Adresse erst ab jetzt belegt.
+    return s.at if s.at > known.last_seen else now

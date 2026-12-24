@@ -29,4 +29,5 @@ These are fixed in `develop` and will ship with 0.9.0. They concern home network
 ## Operating notes
 
 - Make the dashboard reachable only from the home network or via VPN, never directly from the internet.
+- Aluco assigns DNS queries by IP address. It evaluates a query only if the inventory shows that the device held the address at that time. If an address changes hands and back between two scans of the inventory, Aluco cannot notice it.
 - Give the firewall's API key only the privileges Aluco needs (block list).

@@ -40,6 +40,12 @@ def address_confirmed(device: Device, at: datetime) -> bool:
     return device.online is not False and at - device.last_seen <= STALE_AFTER
 
 
+def held_address_at(device: Device, at: datetime) -> bool:
+    """Hielt das Gerät seine IP nachweislich schon zum Zeitpunkt ``at``? Davor gehörte sie
+    womöglich einem anderen Gerät, z. B. einem Firmengerät."""
+    return address_confirmed(device, at) and device.ip_since is not None and at >= device.ip_since
+
+
 def is_local_name(domain: str) -> bool:
     d = domain.rstrip(".").lower()
     return "." not in d or any(d.endswith(sfx) or d == sfx[1:] for sfx in LOCAL_SUFFIXES)
@@ -180,6 +186,8 @@ class Device:
     protected: bool = False  # Schutzliste: nie trennbar (Infrastruktur, markierte Geräte)
     online: bool | None = None  # None = unbekannt (Quelle liefert keinen Status)
     notes: str = ""
+    # Seit wann das Gerät ``ip`` ohne Unterbrechung hält; ``None`` = nicht belegt (z. B. offline).
+    ip_since: datetime | None = None
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "mac", normalize_mac(self.mac))

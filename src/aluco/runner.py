@@ -240,6 +240,11 @@ class Runner:
             len(result.incidents),
             summary.notified,
         )
+        if result.queries_unproven:
+            log.info(
+                "%d DNS-Anfragen nicht zugeordnet: Wer die Adresse damals hielt, ist nicht belegt",
+                result.queries_unproven,
+            )
         return summary
 
     def _weekly_report(self, now: datetime) -> bool:

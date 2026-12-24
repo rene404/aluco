@@ -29,7 +29,7 @@ from aluco.model import (
 )
 from aluco.policy import AI_TRUST, DNS_TRUST, RELEASED_RULES
 
-SCHEMA_VERSION = 14
+SCHEMA_VERSION = 15
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS devices (
@@ -286,10 +286,17 @@ ALTER TABLE blocks ADD COLUMN other_ip TEXT;
 ALTER TABLE blocks ADD COLUMN other_origin TEXT;
 """
 
+# v15: Seit wann ein Gerät seine Adresse ohne Unterbrechung hält. Ältere DNS-Anfragen gehören
+# ihm nicht. Bestehende Geräte: ab der letzten Sichtung, davor ist nichts belegt.
+_SCHEMA_V15 = """
+ALTER TABLE devices ADD COLUMN ip_since TEXT;
+UPDATE devices SET ip_since = last_seen WHERE ip IS NOT NULL AND online IS NOT 0;
+"""
+
 _MIGRATIONS = {
     1: _SCHEMA, 2: _SCHEMA_V2, 3: _SCHEMA_V3, 4: _SCHEMA_V4, 5: _SCHEMA_V5, 6: _SCHEMA_V6,
     7: _SCHEMA_V7, 8: _SCHEMA_V8, 9: _SCHEMA_V9, 10: _SCHEMA_V10, 11: _SCHEMA_V11,
-    12: _SCHEMA_V12, 13: _SCHEMA_V13, 14: _SCHEMA_V14,
+    12: _SCHEMA_V12, 13: _SCHEMA_V13, 14: _SCHEMA_V14, 15: _SCHEMA_V15,
 }  # fmt: skip
 
 
@@ -436,7 +443,8 @@ class Store:
         Wer sie abgibt, behält sie als zuletzt gehaltene Adresse vermerkt.
         """
         return self._db.execute(
-            "UPDATE devices SET ip = NULL, last_ip = ip, last_ip_at = ? WHERE ip = ? AND mac != ?",
+            "UPDATE devices SET ip = NULL, ip_since = NULL, last_ip = ip, last_ip_at = ? "
+            "WHERE ip = ? AND mac != ?",
             (_ts(at), ip, keep_mac),
         ).rowcount
 
@@ -463,18 +471,20 @@ class Store:
         self._db.execute(
             """
             INSERT INTO devices (mac, first_seen, last_seen, ip, hostname, vendor, name,
-                                 trust, protected, online, notes)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                                 trust, protected, online, notes, ip_since)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(mac) DO UPDATE SET
                 first_seen = excluded.first_seen, last_seen = excluded.last_seen,
                 ip = excluded.ip, hostname = excluded.hostname, vendor = excluded.vendor,
                 name = excluded.name, trust = excluded.trust, protected = excluded.protected,
-                online = excluded.online, notes = excluded.notes
+                online = excluded.online, notes = excluded.notes,
+                ip_since = excluded.ip_since
             """,
             (
                 d.mac, _ts(d.first_seen), _ts(d.last_seen), d.ip, d.hostname, d.vendor,
                 d.name, d.trust.value, int(d.protected),
                 None if d.online is None else int(d.online), d.notes,
+                None if d.ip_since is None else _ts(d.ip_since),
             ),
         )  # fmt: skip
         return d
@@ -1249,6 +1259,7 @@ def _device(r: sqlite3.Row) -> Device:
         protected=bool(r["protected"]),
         online=None if r["online"] is None else bool(r["online"]),
         notes=r["notes"],
+        ip_since=_dt(r["ip_since"]) if r["ip_since"] else None,
     )
 
 
