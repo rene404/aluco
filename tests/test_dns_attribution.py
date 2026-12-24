@@ -482,6 +482,37 @@ def test_company_device_takes_over_while_its_old_entry_lingers(
     assert IP_A not in firewall.ips and reported
 
 
+@both_tables
+@pytest.mark.parametrize("holder_online", [True, False], ids=["online", "offline"])
+def test_address_is_taken_over_without_any_block(
+    store: Store, new_last: bool, holder_online: bool
+) -> None:
+    engine = Engine(store)
+    engine.process([_seen(MAC_A, T0), _seen(MAC_B, T0, IP_B)], now=T0, learn_only=True)
+    engine.process([_seen(MAC_A, T0, online=holder_online)], now=T0 + MINUTE)
+    now = T0 + 5 * MINUTE
+    table = [_seen(MAC_B, now, IP_B, source=ARP), _seen(MAC_B, now, source=ARP)]
+    if not new_last:
+        table.reverse()
+    engine.process(table, now=now)
+    holder = store.device_by_ip(IP_A)
+    assert holder is not None and holder.mac == MAC_B
+
+
+def test_device_listed_twice_as_offline(store: Store) -> None:
+    """Dieselbe MAC in zwei Schreibweisen, beide offline, eine mit der Adresse eines Geräts,
+    das in diesem Lauf fehlt. Der Lauf geht weiter, und niemand verliert seine Adresse."""
+    engine = Engine(store)
+    engine.process([_seen(MAC_A, T0), _seen(MAC_B, T0, IP_B)], now=T0, learn_only=True)
+    now = T0 + 5 * MINUTE
+    twice = [_seen(MAC_B, T0, online=False), _seen(MAC_B.upper(), T0, IP_B, online=False)]
+    engine.process(twice, now=now)
+    engine.process(twice[::-1], now=now + MINUTE)
+    holder, listed = store.device_by_ip(IP_A), store.device(MAC_B)
+    assert holder is not None and holder.mac == MAC_A
+    assert listed is not None and listed.ip == IP_B and listed.online is False
+
+
 def test_every_further_address_is_taken_from_the_former_holder(store: Store) -> None:
     """B übernimmt zwei Adressen auf einmal. Führen kann Aluco nur eine, frei sind beide."""
     mac_c, ip_c = "00:00:5e:00:53:0c", "192.0.2.30"

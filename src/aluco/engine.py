@@ -140,8 +140,9 @@ class Engine:
     def _choose_address(
         self, mac: str, seen: list[DeviceSighting], claims: dict[str, set[str]]
     ) -> str | None:
-        """Die letzte Quelle entscheidet. Nennt sie mehrere Adressen, zählt, was eine andere Quelle
-        bestätigt, sonst die bisherige, außer das Gerät hat gerade eine andere übernommen."""
+        """Die letzte Quelle entscheidet. Nennt sie mehrere Adressen, bleibt die bisherige, außer
+        das Gerät hat gerade eine andere übernommen. Fehlt die bisherige oder ist das Gerät
+        getrennt, zählt die Adresse, die eine andere Quelle bestätigt."""
         if not seen:
             return None
         source = seen[-1].source
@@ -160,7 +161,7 @@ class Engine:
         for ip in reversed(named):
             holder = self._store.device_by_ip(ip)
             taken = holder is not None and holder.mac != mac
-            if (taken or ip in blocked) and not claims[ip] - {mac}:
+            if (taken or ip in blocked) and not claims.get(ip, set()) - {mac}:
                 return ip  # übernommen: Kein anderes Gerät nennt sie noch
         return known.ip
 
