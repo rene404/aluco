@@ -53,6 +53,7 @@ For read-only use, the API key needs only **Diagnostics: ARP Table**: that is th
 - **Protection and blocks:** a disconnected device cannot be put on the protection list or marked as company device (dashboard and CLI refuse: "release first"; the dashboard then saves nothing from the form). Devices that are already both (from older versions) are reported, and their block is not moved to a new IP.
 - **Duplicate entries:** When an IP is added again, OPNsense may store it twice in the configuration, but removes only one entry when deleting. Aluco therefore only adds an IP that is not blocked yet, and when releasing it keeps deleting until the IP is also gone from the saved configuration – otherwise the device would be blocked again after the next firewall reload.
 - **TLS:** Aluco aborts before sending credentials if the certificate does not match the fingerprint.
+- If the ARP table is the only device source (without NetAlertX), a block follows its device to a new address only after the old entry has left the ARP table. Until then the device is online with the new address.
 - The API key is used by the runner (ARP; with `ALUCO_FIREWALL_WRITE=true` also checking the blocks) and the dashboard (disconnect/release, only with `ALUCO_FIREWALL_WRITE=true`) – with the privileges above it can only set entries in alias tables, read aliases and read the ARP table; it cannot create rules or aliases. OPNsense does not allow restricting it to the one alias: the privilege applies to the entries of all alias tables.
 
 ## Entries left behind by older versions

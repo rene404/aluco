@@ -537,6 +537,123 @@ def test_block_follows_although_the_old_entry_lingers(store: Store, new_last: bo
     assert IP_B in firewall.ips
 
 
+@both_tables
+def test_device_that_answers_for_a_sleeping_one_keeps_its_address(
+    store: Store, new_last: bool
+) -> None:
+    """A beantwortet ARP auch für das schlafende B (Stellvertreter). As Anfragen kommen weiter
+    von der eigenen Adresse, die das Inventar bestätigt."""
+
+    def sightings(now: datetime) -> list[DeviceSighting]:
+        table = [_seen(MAC_A, now, source=ARP), _seen(MAC_A, now, IP_B, source=ARP)]
+        if not new_last:
+            table.reverse()
+        return [_seen(MAC_A, now - MINUTE), _seen(MAC_B, T0, IP_B, online=False), *table]
+
+    Engine(store).process([_seen(MAC_B, T0, IP_B)], now=T0, learn_only=True)
+    assert _listed_hits(store, sightings) == (0, ["bad_domain"])
+    sleeper = store.device(MAC_B)
+    assert sleeper is not None and sleeper.ip is None
+
+
+@both_tables
+def test_confirmed_address_stays_although_the_device_is_blocked(
+    store: Store, new_last: bool
+) -> None:
+    engine = Engine(store)
+    engine.process([_seen(MAC_A, T0)], now=T0, learn_only=True)
+    store.save_block(MAC_A, IP_A, T0, None, BlockOrigin.ALUCO)
+    now = T0 + 5 * MINUTE
+    two = [_seen(MAC_A, now), _seen(MAC_A, now, IP_B)]
+    table = [_seen(MAC_A, now, source=ARP), _seen(MAC_A, now, IP_B, source=ARP)]
+    if not new_last:
+        table.reverse()
+    engine.process([*two, *table], now=now)
+    device = store.device(MAC_A)
+    assert device is not None and device.ip == IP_A
+
+
+@both_tables
+@pytest.mark.parametrize("forgotten", [False, True], ids=["offline", "ohne-adresse"])
+def test_block_of_an_offline_device_is_checked_when_its_address_is_taken(
+    store: Store, new_last: bool, forgotten: bool
+) -> None:
+    """Das getrennte A ist längst offline. Firma B übernimmt die Adresse, die ARP-Tabelle nennt
+    noch beide. Die Sperre darf B nicht still treffen."""
+    engine, firewall, reported = Engine(store), Firewall(IP_A), 0
+    engine.process([_seen(MAC_A, T0), _seen(MAC_B, T0, IP_B)], now=T0, learn_only=True)
+    set_trust(store, MAC_A, TrustLevel.IOT)
+    set_trust(store, MAC_B, TrustLevel.COMPANY)
+    store.save_block(MAC_A, IP_A, T0, None, BlockOrigin.ALUCO)
+    engine.process([_seen(MAC_A, T0, online=False)], now=T0 + 5 * MINUTE)
+    if forgotten:
+        store.release_ip(IP_A, MAC_B, T0 + 5 * MINUTE)
+    for run in range(2, 5):
+        now = T0 + 5 * run * MINUTE
+        table = [_seen(MAC_B, now, IP_B, source=ARP), _seen(MAC_B, now, source=ARP)]
+        if not new_last:
+            table.reverse()
+        engine.process([_seen(MAC_A, T0, online=False), *table], now=now)
+        sync = resync(store, firewall, now)
+        reported += len(sync.warnings) + len(sync.released)
+    assert reported and IP_A not in firewall.ips
+
+
+@both_tables
+def test_new_device_gets_the_confirmed_address(store: Store, new_last: bool) -> None:
+    table = [_seen(MAC_A, T0, source=ARP), _seen(MAC_A, T0, IP_B, source=ARP)]
+    if not new_last:
+        table.reverse()
+    Engine(store).process([_seen(MAC_A, T0), *table], now=T0)
+    device = store.device(MAC_A)
+    assert device is not None and device.ip == IP_A
+
+
+def test_old_evidence_does_not_replace_a_newer_former_address(store: Store) -> None:
+    """Firma B: erst X (altes Inventar), dann Z, jetzt Y. Der Schutz gilt weiter für Z."""
+    ip_z, mac_c = "192.0.2.30", "00:00:5e:00:53:0c"
+    engine = Engine(store)
+    engine.process([_seen(MAC_B, T0)], now=T0, learn_only=True)
+    set_trust(store, MAC_B, TrustLevel.COMPANY)
+    old = _seen(MAC_B, T0, online=False)
+    first, now = T0 + 5 * MINUTE, T0 + 10 * MINUTE
+    engine.process([old, _seen(MAC_B, first, ip_z, source=ARP)], now=first)
+    current = [_seen(MAC_A, now), _seen(mac_c, now, ip_z), old, _seen(MAC_B, now, IP_B, source=ARP)]
+    engine.process(current, now=now)
+    set_trust(store, mac_c, TrustLevel.IOT)
+    device = store.device(mac_c)
+    assert device is not None and device.ip == ip_z
+    assert disconnect_refusal(store, device, now) is not None
+
+
+def test_offline_device_keeps_its_own_address_when_it_names_a_foreign_one(store: Store) -> None:
+    engine = Engine(store)
+    engine.process([_seen(MAC_A, T0), _seen(MAC_B, T0, "192.0.2.30")], now=T0, learn_only=True)
+    now = T0 + 5 * MINUTE
+    offline = _seen(MAC_B, T0, IP_B, online=False)
+    engine.process([offline, _seen(MAC_A, now, IP_B), _seen(MAC_A, now)], now=now)
+    device = store.device(MAC_B)
+    assert device is not None and device.ip == "192.0.2.30"
+
+
+def test_evidence_newer_than_the_last_sighting_of_the_holder(store: Store) -> None:
+    """A fehlt in diesem Lauf. Belegt ist die Adresse dann erst ab jetzt."""
+    engine = Engine(store)
+    _own_device(store, engine)
+    now = T0 + 10 * MINUTE
+    engine.process([_seen(MAC_B, T0 + 5 * MINUTE, online=False)], now=now)
+    assert _since(store, MAC_A) == now
+
+
+def test_evidence_when_the_clock_of_the_holder_runs_ahead(store: Store) -> None:
+    engine = Engine(store)
+    _own_device(store, engine)
+    now = T0 + 10 * MINUTE
+    sightings = [_seen(MAC_A, now + HOUR), _seen(MAC_B, T0 + 5 * MINUTE, online=False)]
+    engine.process(sightings, now=now)
+    assert _since(store, MAC_A) == now
+
+
 def test_offline_entry_and_missing_address_do_not_count(store: Store) -> None:
     """Adresse und Zeit kommen nur aus Online-Sichtungen, die eine Adresse nennen."""
     engine = Engine(store)

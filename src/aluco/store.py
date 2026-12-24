@@ -454,6 +454,11 @@ class Store:
             "UPDATE devices SET last_ip = ?, last_ip_at = ? WHERE mac = ?", (ip, _ts(at), mac)
         )
 
+    def former_ip_at(self, mac: str) -> datetime | None:
+        """Wann das Gerät die zuletzt gehaltene Adresse abgab."""
+        row = self._db.execute("SELECT last_ip_at FROM devices WHERE mac = ?", (mac,)).fetchone()
+        return _dt(row[0]) if row and row[0] else None
+
     def former_holders(self, ip: str) -> list[Device]:
         """Geräte, die ``ip`` zuletzt hielten und sie abgegeben haben, jüngste Abgabe zuerst."""
         rows = self._db.execute(
