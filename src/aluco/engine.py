@@ -79,8 +79,11 @@ class Engine:
         now = now or utcnow()
         result = RunResult()
         with self._store.transaction():
-            for s in self._one_per_device(sightings):
-                self._process_sighting(s, now, result, evaluate=not learn_only)
+            seen = list(sightings)
+            claims = _online_claims(seen)
+            for s in self._one_per_device(seen, claims):
+                self._process_sighting(s, now, result, claims, evaluate=not learn_only)
+            self._apply_evidence(seen, claims, now)
             for q in queries:
                 self._process_query(q, now, result, evaluate=not learn_only)
             if learn_only and result.new_devices:
@@ -99,12 +102,14 @@ class Engine:
                 )
         return result
 
-    def _one_per_device(self, sightings: Iterable[DeviceSighting]) -> list[DeviceSighting]:
+    def _one_per_device(
+        self, sightings: list[DeviceSighting], claims: dict[str, set[str]]
+    ) -> list[DeviceSighting]:
         """Je Gerät eine Sichtung, auch wenn mehrere Quellen es melden oder es mehrere Adressen hat.
 
         Nacheinander verarbeitet, verlöre das Gerät bei jedem Widerspruch kurz seine Adresse,
-        und ``ip_since`` begänne in jedem Lauf neu. Online geht vor offline, bei der Adresse die
-        letzte Quelle; nennt sie mehrere, bleibt die bisherige.
+        und ``ip_since`` begänne in jedem Lauf neu. Online geht vor offline. Was dabei wegfällt,
+        wertet ``_apply_evidence`` aus.
         """
         by_mac: dict[str, list[tuple[int, DeviceSighting]]] = {}
         for i, s in enumerate(sightings):
@@ -117,17 +122,13 @@ class Engine:
             states = {s.online for _i, s in all_seen}
             online = True if True in states else False if False in states else None
             valid = [(i, s) for i, s in all_seen if online is not True or s.online]
-            with_ip = [(i, s) for i, s in valid if s.ip]
-            position, chosen = (with_ip or valid)[-1]
-            known = self._store.device(mac)
-            for i, s in with_ip:
-                if known is not None and s.ip == known.ip and s.source == chosen.source:
-                    position, chosen = i, s
+            ip = self._choose_address(mac, [s for _i, s in valid if s.ip], claims)
+            position, chosen = [(i, s) for i, s in valid if s.ip == ip][-1]
             hostnames = [s.hostname for _i, s in all_seen if s.hostname]
             vendors = [s.vendor for _i, s in all_seen if s.vendor]
             chosen = replace(
                 chosen,
-                at=max(s.at for _i, s in valid if s.ip == chosen.ip),
+                at=max(s.at for _i, s in valid if s.ip == ip),
                 online=online,
                 hostname=hostnames[-1] if hostnames else None,
                 vendor=vendors[0] if vendors else None,
@@ -136,8 +137,65 @@ class Engine:
         merged.sort(key=lambda entry: entry[0])
         return [s for _i, s in merged]
 
+    def _choose_address(
+        self, mac: str, seen: list[DeviceSighting], claims: dict[str, set[str]]
+    ) -> str | None:
+        """Die letzte Quelle entscheidet. Nennt sie mehrere Adressen, bleibt die bisherige, außer
+        das Gerät hat gerade eine andere übernommen."""
+        if not seen:
+            return None
+        source = seen[-1].source
+        named = [s.ip for s in seen if s.source == source]
+        known = self._store.device(mac)
+        if known is None or known.ip not in named:
+            return named[-1]
+        elsewhere = {s.ip for s in seen if s.source != source}
+        if self._store.block(mac) is not None and known.ip not in elsewhere:
+            # Getrennt: Die Sperre soll der neuen Adresse sofort folgen.
+            confirmed = [ip for ip in named if ip in elsewhere]
+            if confirmed:
+                return confirmed[-1]
+        for ip in reversed(named):
+            holder = self._online_holder(ip, mac) if ip else None
+            if ip and holder is not None and holder.mac not in claims.get(ip, set()):
+                return ip  # vom bisherigen Inhaber übernommen, der sie nicht mehr nennt
+        return known.ip
+
+    def _apply_evidence(
+        self, sightings: list[DeviceSighting], claims: dict[str, set[str]], now: datetime
+    ) -> None:
+        """Was das Inventar über Adressen sagt, die ein Gerät jetzt nicht (mehr) hält."""
+        for s in sightings:
+            if not s.ip:
+                continue
+            holder = self._store.device_by_ip(s.ip)
+            if holder is None or holder.mac == s.mac:
+                continue
+            if s.online is not False:
+                # Zweite Adresse eines Geräts: Wer sie bisher hatte und nicht mehr nennt, ist weg.
+                if s.online and holder.mac not in claims.get(s.ip, set()):
+                    self._store.release_ip(s.ip, s.mac, s.at)
+                continue
+            if holder.online is False:
+                continue
+            # Das andere Gerät ist offline, hatte die Adresse aber bis zu dieser Sichtung. Wie
+            # lange danach noch, ist offen: Belegt ist sie erst wieder ab der jetzigen Sichtung.
+            left = min(s.at, now)
+            if holder.ip_since is not None and holder.ip_since < left:
+                back = min(holder.last_seen, now)
+                since = back if back > left else now
+                self._store.save_device(replace(holder, ip_since=since))
+            if s.mac not in {d.mac for d in self._store.former_holders(s.ip)}:
+                self._store.note_former_ip(s.mac, s.ip, s.at)  # schützt vor dem Trennen
+
     def _process_sighting(
-        self, s: DeviceSighting, now: datetime, result: RunResult, *, evaluate: bool
+        self,
+        s: DeviceSighting,
+        now: datetime,
+        result: RunResult,
+        claims: dict[str, set[str]],
+        *,
+        evaluate: bool,
     ) -> None:
         result.devices_seen += 1
         known = self._store.device(s.mac)
@@ -145,16 +203,13 @@ class Engine:
             for rule in self._device_rules:
                 for finding in rule.check(s, known):
                     self._ingest(finding, now, result)
-        former_ip = None
-        holder = self._online_holder(s.ip, s.mac) if s.online is False and s.ip else None
-        if holder is not None:
+        if (
+            s.online is False
+            and s.ip
+            and (claims.get(s.ip, set()) - {s.mac} or self._online_holder(s.ip, s.mac))
+        ):
             # Die Quelle nennt für ein Gerät, das offline ist, nur die letzte bekannte Adresse.
-            # Die nimmt sie dem Gerät nicht weg, das sie jetzt benutzt. Aber bis zu dieser
-            # Sichtung hielt sie das andere Gerät.
-            former_ip = s.ip
-            until = min(s.at, now)
-            if holder.ip_since is not None and holder.ip_since < until:
-                self._store.save_device(replace(holder, ip_since=until))
+            # Die nimmt sie dem Gerät nicht weg, das sie jetzt benutzt.
             s = replace(s, ip=None)
         if known is None:
             result.new_devices += 1
@@ -196,8 +251,6 @@ class Engine:
         if device.ip:
             self._store.release_ip(device.ip, device.mac, s.at)
         self._store.save_device(device)
-        if former_ip and device.mac not in {d.mac for d in self._store.former_holders(former_ip)}:
-            self._store.note_former_ip(device.mac, former_ip, s.at)  # schützt vor dem Trennen
 
     def _online_holder(self, ip: str, mac: str) -> Device | None:
         """Das andere Gerät, das ``ip`` hält und nicht offline ist."""
@@ -277,6 +330,15 @@ class Engine:
                     severity=incident.severity,
                 )
             )
+
+
+def _online_claims(sightings: list[DeviceSighting]) -> dict[str, set[str]]:
+    """Adresse → Geräte, bei denen das Inventar sie in diesem Lauf nennt (außer offline)."""
+    claims: dict[str, set[str]] = {}
+    for s in sightings:
+        if s.ip and s.online is not False:
+            claims.setdefault(s.ip, set()).add(s.mac)
+    return claims
 
 
 def _held_since(
