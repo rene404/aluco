@@ -9,20 +9,23 @@ from __future__ import annotations
 
 import contextlib
 import sqlite3
+import threading
 from collections.abc import Callable, Iterator
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 import pytest
 from starlette.testclient import TestClient
 
+import aluco.quarantine as quarantine
 import aluco.store as store_module
+import aluco.web.app as web_app
 from aluco.adapters.base import AdapterError
 from aluco.devices import DeviceBlockedError, set_trust
 from aluco.engine import Engine
 from aluco.incidents import TransitionError
-from aluco.model import BlockState, DeviceSighting, IncidentStatus, TrustLevel, utcnow
+from aluco.model import STALE_AFTER, BlockState, DeviceSighting, IncidentStatus, TrustLevel, utcnow
 from aluco.quarantine import QuarantineError, disconnect, resync
 from aluco.store import Store
 from aluco.web import WebConfig, create_app
@@ -217,13 +220,124 @@ def test_failed_undo_is_cleaned_up_by_the_next_run(store: Store, path: Path, aga
     assert firewall.ips == {IP_A} and store.block(MAC_A) is not None  # nie ohne Vermerk
     if not again:
         firewall.before_unblock = lambda: None
-    result = resync(store, firewall, now=T0 + MINUTE)
+    # Eine Minute Abstand: Ein verspätetes Eintragen soll nicht ohne Vermerk wirken.
+    assert resync(store, firewall, now=T0 + MINUTE / 2).warnings == []
+    assert store.block(MAC_A) is not None
+    result = resync(store, firewall, now=T0 + 2 * MINUTE)
     assert len(result.warnings) == 1 and result.urgent
     if again:
         assert _events(store, "disconnect_unfinished") == 1
         assert store.block(MAC_A) is not None
     else:
         assert firewall.ips == set() and store.block(MAC_A) is None
+
+
+class Second:
+    """Zweite Sitzung auf dieselbe Firewall; hält nach ihrem ersten Blick in den Alias an."""
+
+    def __init__(self, firewall: Firewall) -> None:
+        self.firewall, self.looks = firewall, 0
+        self.looked, self.proceed = threading.Event(), threading.Event()
+
+    def listed(self) -> set[str]:
+        self.looks += 1
+        return self.firewall.listed()
+
+    def blocked(self) -> set[str]:
+        found = self.firewall.blocked()
+        if self.looks == 1:
+            self.looked.set()
+            self.proceed.wait(5)
+        return found
+
+    def block(self, ip: str) -> None:
+        self.firewall.block(ip)
+
+    def unblock(self, ip: str) -> None:
+        self.firewall.unblock(ip)
+
+
+@pytest.mark.parametrize("fails", ["beim-eintragen", "beim-bestaetigen"])
+@pytest.mark.parametrize("later", [2, 90], ids=["gleich", "nach-der-wartezeit"])
+def test_two_disconnects_at_once_lose_no_entry(
+    store: Store, path: Path, fails: str, later: int
+) -> None:
+    """Der zweite las den Alias, bevor der erste eintrug und das Zurücknehmen scheiterte. Er
+    darf dessen Vermerk nicht ersetzen – sonst bliebe das Firmengerät für immer gesperrt."""
+    first, second = _prepare(store), _incident(store, MAC_A, "zweiter")
+    firewall = Firewall()
+    session = Second(firewall)
+    errors: list[Exception] = []
+
+    def other() -> None:
+        with contextlib.closing(Store(path)) as s:
+            try:
+                disconnect(s, session, second, now=T0 + timedelta(seconds=later))
+            except REFUSED as e:
+                errors.append(e)
+
+    thread = threading.Thread(target=other)
+
+    def moves_and_second_starts() -> None:
+        firewall.before_block = lambda: None
+        _swapped(path, IP_A, T0)
+        thread.start()
+        assert session.looked.wait(5)
+
+    def broken() -> None:
+        firewall.after_block = lambda: None
+        raise AdapterError("Zeitüberschreitung")
+
+    firewall.before_block = moves_and_second_starts
+    firewall.before_unblock = broken
+    if fails == "beim-eintragen":
+        firewall.after_block = broken
+    with pytest.raises((AdapterError, TransitionError)):
+        disconnect(store, firewall, first, now=T0)
+    session.proceed.set()
+    thread.join()
+    assert len(errors) == 1
+    firewall.before_unblock = lambda: None
+    resync(store, firewall, now=T0 + 10 * MINUTE)
+    assert firewall.ips == set() and store.block(MAC_A) is None
+
+
+def test_undo_does_not_replace_a_newer_record(store: Store, path: Path) -> None:
+    """Der eigene Vermerk ist nach langer Zeit aufgeräumt, und jemand hat neu getrennt."""
+    first, second = _prepare(store), _incident(store, MAC_A, "zweiter")
+    firewall, late = Firewall(), T0 + 6 * MINUTE
+
+    def cleaned_up() -> None:
+        with contextlib.closing(Store(path)) as other:
+            resync(other, Firewall(), now=late)
+
+    def disconnected_again() -> None:
+        firewall.before_unblock = firewall.after_block = lambda: None
+        _moved_away(path, IP_A, late)
+        with contextlib.closing(Store(path)) as other:
+            disconnect(other, elsewhere := Firewall(), second, now=late)
+        firewall.ips |= elsewhere.ips
+        raise AdapterError("Zeitüberschreitung")
+
+    firewall.after_block, firewall.before_unblock = cleaned_up, disconnected_again
+    with pytest.raises(TransitionError):
+        disconnect(store, firewall, first, now=T0)
+    block: Any = store.block(MAC_A)
+    assert firewall.ips == {IP_A, IP_C} == {block["ip"], block["other_ip"]}
+    resync(store, firewall, now=late + MINUTE)  # räumt die zweite Adresse auf
+    block = store.block(MAC_A)
+    assert firewall.ips == {IP_C} and (block["ip"], block["other_ip"]) == (IP_C, None)
+
+
+def test_checks_use_the_current_time(store: Store, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Während langsamer Firewall-Aufrufe läuft die Frist ab, in der die Sichtung gilt."""
+    incident_id = _prepare(store)
+    seconds = [0.0]
+    monkeypatch.setattr(quarantine, "monotonic", lambda: seconds[0])
+    firewall = Racing(2, lambda: seconds.__setitem__(0, 90.0))
+    with pytest.raises(TransitionError):
+        disconnect(store, firewall, incident_id, now=T0 + STALE_AFTER - MINUTE)
+    assert firewall.calls == []
 
 
 # --- Nachführen ---------------------------------------------------------------------------
@@ -252,6 +366,8 @@ def test_change_at_any_step_of_a_move(tmp_path: Path, name: str, foreign: bool) 
                 assert ("block", IP_B) not in firewall.calls, step
             if IP_A in firewall.ips:  # nicht nachgeführt: alles wie vorher
                 undone += 1
+                if step > 2:  # vorher gewechselt: ein gewöhnlicher Konflikt
+                    assert result.warnings == [] and result.moved == [], step
                 block: Any = store.block(MAC_A)
                 assert (block["ip"], block["other_ip"]) == (IP_A, None), step
                 assert block["state"] is BlockState.ACTIVE
@@ -264,6 +380,29 @@ def test_change_at_any_step_of_a_move(tmp_path: Path, name: str, foreign: bool) 
     assert 10 < step < 49
     # Ab dem Vermerk bis einschließlich Eintragen. Wer vorher umzog, wird dorthin nachgeführt.
     assert undone >= 4
+
+
+def test_new_address_that_stays_blocked_is_reported_as_such(store: Store, path: Path) -> None:
+    """Ein Firmengerät übernimmt die neue Adresse, und sie lässt sich nicht entfernen."""
+    at = T0 + MINUTE
+    disconnect(store, Firewall(), _prepare(store), now=T0)
+    _seen(store, MAC_A, IP_B, at)
+    firewall = Firewall(IP_A)
+
+    def broken() -> None:
+        raise AdapterError("Zeitüberschreitung")
+
+    firewall.after_block = lambda: _taken_over(path, IP_B, at)
+    firewall.before_unblock = broken
+    result = resync(store, firewall, now=at)
+    assert result.urgent and len(result.warnings) == 1 and result.moved == []
+    assert _events(store, "move_unfinished") == 1 and _events(store, "follow_failed") == 0
+    block: Any = store.block(MAC_A)
+    assert (block["ip"], block["other_ip"]) == (IP_A, IP_B)
+    assert resync(store, firewall, now=at + MINUTE).warnings == []  # nur einmal
+    firewall.before_unblock = lambda: None
+    resync(store, firewall, now=at + 2 * MINUTE)
+    assert firewall.ips == {IP_A}
 
 
 # --- Datenbank belegt ----------------------------------------------------------------------
@@ -308,3 +447,56 @@ def test_busy_database_is_an_answer_and_not_a_crash(
     assert firewall.ips == set()  # der eigene Eintrag ist zurückgenommen
     with contextlib.closing(Store(path)) as store:
         assert store.block(MAC_A) is not None  # der Vermerk bleibt, bis die Datenbank frei ist
+
+
+def _locked(code: int | None) -> sqlite3.OperationalError:
+    error = sqlite3.OperationalError("Fehler")
+    if code is not None:
+        error.sqlite_errorcode = code
+    return error
+
+
+NOTE = "IP 192.0.2.10 ist vielleicht noch gesperrt."
+
+
+@pytest.mark.parametrize("action", ["disconnect", "release"])
+@pytest.mark.parametrize(
+    ("error", "status"),
+    [
+        (_locked(sqlite3.SQLITE_BUSY), 503),
+        (_locked(sqlite3.SQLITE_BUSY_SNAPSHOT), 503),
+        (_locked(sqlite3.SQLITE_FULL), 500),
+        (_locked(sqlite3.SQLITE_IOERR), 500),
+        (_locked(None), 500),
+        (TransitionError("abgelehnt"), 409),
+        (AdapterError("weg"), 502),
+        (KeyError(1), 404),
+    ],
+    ids=["busy", "snapshot", "full", "io", "unknown", "refused", "firewall", "gone"],
+)
+def test_answers_of_the_dashboard(
+    path: Path, monkeypatch: pytest.MonkeyPatch, action: str, error: Exception, status: int
+) -> None:
+    """Nur „belegt“ heißt „erneut versuchen“, und der Hinweis auf die Adresse kommt mit."""
+    if action == "release" and status in (404, 409):
+        pytest.skip("gibt es beim Freigeben nicht")
+    error.__notes__ = [NOTE]
+
+    def fail(*_a: Any, **_k: Any) -> None:
+        raise error
+
+    with contextlib.closing(Store(path)) as store:
+        incident_id = _known(store)
+    monkeypatch.setattr(web_app, action, fail)
+    app = create_app(WebConfig(db_path=path, password="x" * 12), blocker=Firewall())
+    origin = {"Origin": "http://testserver"}
+    with TestClient(app, raise_server_exceptions=False) as client:
+        client.post("/login", data={"password": "x" * 12}, headers=origin)
+        url = f"/incidents/{incident_id}/status"
+        if action == "release":
+            url = f"/devices/{MAC_A}/release"
+        data = {"status": "disconnected", "confirm": "ja"}
+        answer = client.post(url, data=data, headers=origin, follow_redirects=False)
+    assert answer.status_code == status
+    if action == "disconnect" and status != 500:
+        assert NOTE in answer.text

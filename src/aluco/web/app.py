@@ -185,9 +185,9 @@ def _language(raw: str | None) -> str:
         raise ConfigError(f"ALUCO_LANGUAGE: {exc}") from exc
 
 
-def _with_notes(error: Exception) -> str:
+def _with_notes(error: Exception, text: str | None = None) -> str:
     """Fehlertext samt Hinweisen, z. B. dass eine Adresse vielleicht noch gesperrt ist."""
-    return " ".join([str(error), *getattr(error, "__notes__", ())])
+    return " ".join([text or str(error), *getattr(error, "__notes__", ())])
 
 
 def _database_busy(error: sqlite3.OperationalError) -> Response:
@@ -196,8 +196,7 @@ def _database_busy(error: sqlite3.OperationalError) -> Response:
     if getattr(error, "sqlite_errorcode", 0) & 0xFF != sqlite3.SQLITE_BUSY:
         raise error
     text = i18n._("Die Datenbank ist gerade belegt – bitte in einigen Minuten erneut versuchen.")
-    notes = getattr(error, "__notes__", ())
-    return PlainTextResponse(" ".join([text, *notes]), status_code=503)
+    return PlainTextResponse(_with_notes(error, text), status_code=503)
 
 
 def create_app(
@@ -446,8 +445,9 @@ def create_app(
                             updated = IncidentService(s).transition(
                                 incident_id, new_status, note=note
                             )
-                except KeyError:
-                    return PlainTextResponse(i18n._("Vorfall nicht gefunden"), status_code=404)
+                except KeyError as e:
+                    text = _with_notes(e, i18n._("Vorfall nicht gefunden"))
+                    return PlainTextResponse(text, status_code=404)
                 except TransitionError as e:
                     return PlainTextResponse(_with_notes(e), status_code=409)
                 except (AdapterError, QuarantineError) as e:

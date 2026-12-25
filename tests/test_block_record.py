@@ -228,8 +228,8 @@ def test_timeout_and_firewall_gone_keeps_the_record_until_resync(store: Store) -
     assert _status(store, incident_id) is IncidentStatus.NEW
 
     firewall.down = False
-    # Das Trennen ist beendet, nicht abgestürzt: Der nächste Lauf wartet nicht.
-    assert len(resync(store, firewall, now=T0 + MINUTE).warnings) == 1
+    # Das Trennen ist beendet, nicht abgestürzt: Der nächste Lauf wartet keine fünf Minuten.
+    assert len(resync(store, firewall, now=T0 + 2 * MINUTE).warnings) == 1
     assert firewall.ips == set() and store.block(MAC_A) is None
     assert _events(store, "disconnect_undone") == 1
     assert resync(store, firewall, now=LATER).warnings == []

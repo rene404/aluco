@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from time import monotonic
@@ -37,6 +38,9 @@ PENDING_GRACE = timedelta(minutes=5)
 # Wer so lange auf die Firewall gewartet hat, sperrt nicht mehr: Der Vermerk könnte verfallen
 # und aufgeräumt sein, bevor der Eintrag wirkt.
 MAX_WAIT = timedelta(minutes=2)
+# Ließ sich ein Eintrag nicht zurücknehmen, wartet der Abgleich nur noch so lange. Ganz ohne
+# Abstand könnte ein verspätet wirkendes Eintragen dem aufgeräumten Vermerk folgen.
+RETRY_GRACE = timedelta(minutes=1)
 _IN_PROGRESS = (BlockState.PENDING, BlockState.MOVING)
 
 
@@ -66,8 +70,11 @@ def disconnect(
     """
     now, started = now or utcnow(), monotonic()
 
+    def clock() -> datetime:
+        return now + timedelta(seconds=monotonic() - started)
+
     def check(mac: str, ip: str) -> None:
-        refusal = _lost(store, mac, ip, now + timedelta(seconds=monotonic() - started))
+        refusal = _lost(store, mac, ip, clock())
         if refusal:
             raise TransitionError(refusal)
 
@@ -84,11 +91,21 @@ def disconnect(
         raise TransitionError(refusal)
     if not device.ip:
         raise QuarantineError(f"{device.label} hat keine bekannte IP-Adresse")
+    before = store.block(device.mac)
     active, effective = blocker.listed(), blocker.blocked()
     # ``immediate``: Zwischen Prüfen und Schreiben ändert der Runner nichts.
     with store.transaction(immediate=True):
         check(device.mac, device.ip)
         previous = store.block(device.mac)
+        # Seit dem Blick in den Alias geändert: Was dort jetzt steht, ist nicht bekannt. Einen
+        # solchen Vermerk zu ersetzen, könnte den einzigen Hinweis auf einen Eintrag löschen.
+        if previous is not None and previous != before:
+            raise TransitionError(
+                _(
+                    "Die Sperre von {label} hat sich währenddessen geändert – Seite neu laden",
+                    label=device.label,
+                )
+            )
         _check_recorded(store, device, previous, active, effective, now)
         # Schon getrennt, gleiche Adresse: nur der Vorfall ändert sich, die Sperre nicht.
         blocked = (
@@ -150,7 +167,7 @@ def disconnect(
             own, undone = called and origin is BlockOrigin.ALUCO, False
             try:
                 undone = _undo(
-                    store, blocker, device.mac, device.ip, own, now, incident_id, previous
+                    store, blocker, device.mac, device.ip, own, now, incident_id, previous, clock
                 )
             except Exception:  # der ursprüngliche Fehler zählt, der Vermerk steht noch
                 log.exception("Trennen von %s ließ sich nicht zurücknehmen", device.ip)
@@ -258,6 +275,7 @@ def _undo(
     at: datetime,
     incident_id: int,
     previous: dict[str, Any] | None,
+    clock: Callable[[], datetime],
 ) -> bool:
     """Gescheitertes Trennen zurücknehmen; der Vermerk geht erst, wenn der Eintrag weg ist.
     False: Der eigene Eintrag steht (vielleicht) noch."""
@@ -265,16 +283,20 @@ def _undo(
     if current is not None and (current["ip"], current["blocked_at"]) != (ip, at):
         return True  # inzwischen neu getrennt – dieser Vermerk gehört einem anderen Vorgang
     if own and not _remove(blocker, ip):
-        # Hier läuft nichts mehr, worauf jemand warten müsste: Die Wartezeit gilt als vorbei,
-        # und schon der nächste Lauf räumt auf.
-        expired = at - PENDING_GRACE
+        # Hier läuft nichts mehr, worauf jemand fünf Minuten warten müsste.
+        expires = clock() - PENDING_GRACE + RETRY_GRACE
         with store.transaction(immediate=True):
+            current = store.block(mac)  # neu lesen: Das Entfernen kann gedauert haben
             if current is None:  # Vermerk verschwunden: ohne ihn ginge der Eintrag verloren
                 store.put_block(
-                    mac, ip, expired, incident_id, BlockOrigin.ALUCO, BlockState.PENDING
+                    mac, ip, expires, incident_id, BlockOrigin.ALUCO, BlockState.PENDING
                 )
-            else:
-                store.swap_block(current, {**current, "blocked_at": expired})
+            elif (current["ip"], current["blocked_at"]) == (ip, at):
+                store.swap_block(current, {**current, "blocked_at": expires})
+            elif ip != current["ip"] and current["other_ip"] is None:
+                # Inzwischen neu getrennt, mit anderer Adresse: Diese als zweite dazuschreiben.
+                second = {"other_ip": ip, "other_origin": BlockOrigin.ALUCO}
+                store.swap_block(current, {**current, **second})
         return False
     with store.transaction():
         # Ein früherer Vermerk kommt zurück, auch ein unfertiger – den räumt ``resync`` auf.
@@ -536,6 +558,9 @@ def resync(store: Any, blocker: Blocker, now: datetime | None = None) -> SyncRes
         outcome = _follow(store, blocker, block, device.ip, clock())
         if outcome == "failed":
             flag(mac, label, ip, "follow_failed", device.ip)
+        elif outcome == "lost":
+            new = str(device.ip)
+            flag(mac, label, new, "move_unfinished", urgent_for(new), _other_key(mac))
         elif outcome != "skipped":
             result.moved.append(f"{label}: {ip} → {device.ip}")
             if outcome == "stuck":
@@ -588,10 +613,12 @@ def _follow(store: Any, blocker: Blocker, block: dict[str, Any], new: str, at: d
 
     Reihenfolge: neue Adresse vermerken, sperren, im Vermerk tauschen, alte entfernen. Bricht
     der Ablauf ab, nennt der Vermerk beide, und ein späterer Lauf entfernt die zweite.
-    Ergebnis: ``moved``, ``stuck`` (alte Adresse steht noch), ``failed`` oder ``skipped``.
+    Ergebnis: ``moved``, ``stuck`` (alte Adresse steht noch), ``failed``, ``skipped`` oder
+    ``lost``.
 
-    Hält das Gerät die neue Adresse währenddessen nicht mehr, bleibt es bei der alten
-    (``skipped``), und der nächste Lauf prüft neu. Das kann nur ein zweiter Runner auslösen.
+    Hält das Gerät die neue Adresse währenddessen nicht mehr (zweiter Runner) oder darf es nicht
+    mehr getrennt werden (im Dashboard umgestuft), bleibt es bei der alten: ``skipped``, der
+    nächste Lauf prüft neu. ``lost``: Die neue ließ sich dabei nicht mehr entfernen.
     """
     started, old, mac = monotonic(), block["ip"], block["device_mac"]
 
@@ -650,7 +677,7 @@ def _follow(store: Any, blocker: Blocker, block: dict[str, Any], new: str, at: d
         if not refused and not store.swap_block(moving, swapped):
             return "skipped"
     if refused:
-        return "skipped" if back() else "failed"
+        return "skipped" if back() else "lost"
     done = {**swapped, "state": BlockState.ACTIVE, "blocked_at": block["blocked_at"]}
     gone = _remove(blocker, old)
     if gone:
