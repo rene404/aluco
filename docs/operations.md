@@ -51,6 +51,18 @@ Procedure: **backup → `git` to the new state → pull/build images → restart
 
 Going back if there are problems: `git checkout <previous version> && docker compose up -d --build` or `scripts/restore.sh <latest backup>`.
 
+### Before updating from 0.11.0 or earlier
+
+From 0.12.0 on, Aluco writes to the firewall only with `ALUCO_FIREWALL_WRITE=true`, and the default is off. Blocks that exist at the time of the update then stay in the firewall and are no longer checked. If you never connected OPNsense (`OPNSENSE_*`), skip this section.
+
+**Do this before the update**, while the old version can still release devices:
+
+1. Open each disconnected device in the dashboard and choose **Release**. Reload the page: it must no longer say that the device is disconnected. Older versions do not show a message if the release failed.
+2. Check the quarantine alias in OPNsense (*Firewall → Diagnostics → Aliases*). It should contain only entries you added yourself. Older versions could leave an address behind after a failed disconnect; remove such an entry in OPNsense if no device is shown as disconnected with this address.
+3. Update.
+
+If you have already updated: set `ALUCO_FIREWALL_WRITE=true`, release the devices, and check the alias in the same way. Removing the `OPNSENSE_*` settings does not lift a block, neither before nor after the update.
+
 ## Disk space
 
 On every run, Aluco checks the free space on the disk holding the data. Below **1 GB or 5 %**, a warning appears under data sources in the dashboard and in the timeline ("Disk space low"). Remedies: delete old backups, shorten retention (`ALUCO_RETENTION_DAYS`), `docker image prune`.

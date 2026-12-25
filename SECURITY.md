@@ -13,9 +13,23 @@ You will usually get a response within 7 days. Aluco is a hobby project without 
 
 Only the latest release (see [CHANGELOG.md](CHANGELOG.md)); fixes land in `develop` and come with the next release.
 
+## Known issues in 0.9.0 to 0.11.0
+
+There is no release with the fixes yet; they are planned for 0.12.0. Older versions have further issues, see below.
+
+1. **`ALUCO_EXCLUDE_NETS` has no effect in the Docker installation.** `compose.yaml` does not pass the setting to the container. Networks you excluded in `.env` are still monitored, without a message.
+2. **A firewall block can hit another device.** A block applies to an IP address. If the address changes hands, the new device can be cut off from the internet, in some cases without a report. A failed or interrupted disconnect can leave an address blocked that Aluco has no record of.
+3. **DNS queries can be assigned to the wrong device** if an address changed hands shortly before or while AdGuard Home was unreachable.
+4. **Lowering the trust level does not cover stored incidents.** Incidents from the time before can still be shown, pushed or sent to the AI after you set a device to `guest`, or from `known` to `iot`.
+
+**Until you update:**
+
+- Do not run company devices in the monitored network, even if you excluded their network with `ALUCO_EXCLUDE_NETS`.
+- Do not disconnect devices with Aluco. Release the ones that are disconnected and check the alias, as described in [docs/operations.md](docs/operations.md#before-updating-from-0110-or-earlier). Then remove the `OPNSENSE_*` settings if you do not need the ARP table. **Removing the settings alone does not lift any block.**
+
 ## Known issues in 0.8.1 and earlier
 
-These are fixed in `develop` and will ship with 0.9.0. They concern home networks in which a device can appear that Aluco has not been told about yet – most of all a company laptop that connects through a second network adapter (new MAC address).
+These are fixed since 0.9.0, except for the issues listed above. They concern home networks in which a device can appear that Aluco has not been told about yet – most of all a company laptop that connects through a second network adapter (new MAC address).
 
 1. **Unclassified devices were evaluated.** Aluco stored and evaluated the DNS queries of every device that was not marked as a company device, from the first run on – including devices with trust level `unknown`.
 2. **Their data left the device page.** Domains of such a device could reach the AI assessment, push alerts (with device name and domain), the MCP server, and a laptop agent could run on it.
