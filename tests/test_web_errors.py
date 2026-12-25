@@ -9,6 +9,7 @@ from __future__ import annotations
 import html
 import json
 import re
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -80,6 +81,7 @@ def client(tmp_path: Path, firewall: Firewall) -> TestClient:
     client = TestClient(app, follow_redirects=False)
     assert client.post("/login", data={"password": "x" * 12}, headers=ORIGIN).status_code == 303
     client.incident = _incident_of(path, MAC_A)  # type: ignore[attr-defined]
+    client.db = path  # type: ignore[attr-defined]
     return client
 
 
@@ -128,6 +130,33 @@ def test_error_text_is_harmless_as_html(client: TestClient, firewall: Firewall) 
     assert EVIL not in r.text and html.escape(EVIL) in r.text
     assert int(r.headers["content-length"]) == len(r.content)
     assert "default-src 'self'" in r.headers["content-security-policy"]
+
+
+def test_device_name_in_a_refusal_is_harmless(client: TestClient) -> None:
+    """Auch eine Ablehnung (4xx) nennt fremde Namen, hier den eines geschützten Geräts."""
+    s = Store(client.db)  # type: ignore[attr-defined]
+    device = s.device(MAC_A)
+    assert device is not None
+    with s.transaction():
+        s.save_device(replace(device, name=EVIL, protected=True))
+    s.close()
+    r = _disconnect(client, HX)
+    assert r.status_code == 409
+    assert EVIL not in r.text and html.escape(EVIL) in r.text
+
+
+def test_search_and_filters_clear_the_error(client: TestClient) -> None:
+    for path in ("/", "/devices"):
+        page = client.get(path).text
+        tags = re.findall(r"<[^>]*hx-get=[^>]*>", page)
+        assert tags and all('hx-select-oob="#notice"' in tag for tag in tags)
+
+
+def test_old_success_does_not_contradict_a_block(client: TestClient) -> None:
+    page = f"/devices/{MAC_B}?released=1"
+    assert "Gerät wieder freigegeben" not in client.get(page).text
+    client.post(f"/devices/{MAC_B}/release", headers=HX)
+    assert "Gerät wieder freigegeben" in client.get(page).text
 
 
 def test_error_text_stays_plain_without_htmx(client: TestClient, firewall: Firewall) -> None:
