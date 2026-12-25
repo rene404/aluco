@@ -20,7 +20,7 @@
   {% endif %}
   {% if firewall_enabled %}
   <form method="post" action="/devices/{{ d.mac }}/release" class="inline-form">
-    <button type="submit" class="btn" hx-confirm="{{ _('{label} wieder freigeben?', label=d.label) }}" hx-post="/devices/{{ d.mac }}/release" hx-target="body" hx-push-url="/devices/{{ d.mac }}?released=1">{{ _("Freigeben") }}</button>
+    <button type="submit" class="btn" hx-confirm="{{ _('{label} wieder freigeben?', label=d.label) }}" hx-post="/devices/{{ d.mac }}/release">{{ _("Freigeben") }}</button>
   </form>
   {% elif firewall_read_only %}
   <p>{{ _("Freigeben geht nur mit ALUCO_FIREWALL_WRITE=true. Den Eintrag nicht von Hand in OPNsense entfernen – Aluco würde die Sperre weiter führen.") }}</p>

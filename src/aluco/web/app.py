@@ -22,6 +22,7 @@ from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from jinja2 import Environment, FileSystemLoader, select_autoescape
+from markupsafe import escape
 from starlette.applications import Starlette
 from starlette.concurrency import run_in_threadpool
 from starlette.middleware import Middleware
@@ -659,7 +660,12 @@ def create_app(
             return None
 
         failed = await run_in_threadpool(work)
-        return failed or RedirectResponse(f"/devices/{mac}?released=1", status_code=303)
+        if failed is not None:
+            return failed
+        target = f"/devices/{mac}?released=1"
+        if is_htmx(request):
+            return Response(status_code=204, headers={"HX-Redirect": target})
+        return RedirectResponse(target, status_code=303)
 
     async def device_forget(request: Request) -> Response:
         """Altdaten eines nicht eingestuften Geräts löschen."""
@@ -758,6 +764,8 @@ def create_app(
         if request.method == "POST" and not _same_origin(request):
             return PlainTextResponse(i18n._("Herkunft der Anfrage ungültig"), status_code=403)
         response = await call_next(request)
+        if is_htmx(request) and response.status_code >= 400:
+            response = await _as_html(response)
         response.headers.update(
             {
                 "Content-Security-Policy": (
@@ -793,6 +801,17 @@ def create_app(
         Mount("/static", StaticFiles(directory=HERE / "static"), name="static"),
     ]
     return Starlette(routes=routes, middleware=[Middleware(BaseHTTPMiddleware, dispatch=guard)])
+
+
+async def _as_html(response: Response) -> Response:
+    """Fehlertext für htmx: Es setzt ihn als HTML in die Seite, darum maskiert.
+
+    Die Texte nennen Gerätenamen und Antworten der Firewall, beides kommt von außen.
+    """
+    if not response.headers.get("content-type", "").startswith("text/plain"):
+        return response
+    parts = [part async for part in response.body_iterator]  # type: ignore[attr-defined]
+    return HTMLResponse(escape(b"".join(parts).decode()), status_code=response.status_code)
 
 
 def _host_allowed(host_header: str, extra: tuple[str, ...]) -> bool:

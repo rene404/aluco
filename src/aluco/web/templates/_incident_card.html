@@ -66,3 +66,4 @@
     </div>
   </details>
 </li>
+{% if request.method == "POST" %}<div id="notice" hx-swap-oob="innerHTML"></div>{% endif %}
