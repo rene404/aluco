@@ -12,6 +12,7 @@ import sqlite3
 from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any
+from unittest.mock import Mock
 
 import pytest
 from starlette.testclient import TestClient
@@ -72,7 +73,7 @@ def client(tmp_path: Path, firewall: Firewall) -> TestClient:
         )
         set_trust(s, mac, TrustLevel.IOT)
     s.close()
-    app = create_app(WebConfig(db_path=path, password="x" * 12), blocker=firewall)
+    app = create_app(WebConfig(db_path=path, password="x" * 12), blocker=firewall, assessor=Mock())
     client = TestClient(app, follow_redirects=False)
     assert client.post("/login", data={"password": "x" * 12}, headers=ORIGIN).status_code == 303
     client.db = path  # type: ignore[attr-defined]
@@ -131,6 +132,24 @@ def test_card_is_locked_while_a_request_runs(client: TestClient) -> None:
     assert len(forms) == 2
     for form in forms:
         assert form["hx-disabled-elt"] == form["hx-target"] + " button"
+
+
+def test_status_change_goes_before_the_ai_answer(client: TestClient) -> None:
+    """Beide tauschen die Karte aus: Die KI-Antwort darf den neuen Stand nicht überdecken."""
+    tags = Tags(client.get("/incidents").text).found
+    sync = {t["hx-post"]: t["hx-sync"] for t in tags if t["tag"] == "form" and "hx-sync" in t}
+    ids = [p.split("/")[2] for p in sync if p.endswith("/status")]
+    assert len(ids) == 2
+    for n in ids:
+        assert sync[f"/incidents/{n}/status"] == f"#incident-{n}:replace"
+        assert sync[f"/incidents/{n}/assess"] == f"#incident-{n}:abort"
+
+
+def test_stale_page_gets_a_clear_answer(client: TestClient) -> None:
+    button = _button(client)
+    assert _press(client, button).status_code == 200
+    r = _press(client, button)
+    assert r.status_code == 409 and "nicht mehr offen" in r.text
 
 
 def test_every_question_belongs_to_the_element_that_sends(client: TestClient) -> None:

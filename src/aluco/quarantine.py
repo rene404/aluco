@@ -89,8 +89,7 @@ def disconnect(
     if incident is None:
         raise KeyError(incident_id)
     if IncidentStatus.DISCONNECTED not in ALLOWED_TRANSITIONS[incident.status]:
-        new = IncidentStatus.DISCONNECTED
-        raise TransitionError(_("{old} → {new} ist nicht erlaubt", old=incident.status, new=new))
+        raise TransitionError(_("Der Vorfall ist nicht mehr offen – Seite neu laden"))
     device = store.device(incident.device_mac) if incident.device_mac else None
     if device is None:
         raise TransitionError(_("Gerät nicht im Inventar – Trennen nicht möglich"))

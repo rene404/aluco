@@ -33,14 +33,16 @@
         {% endif %}
         {% if ai_error %}<p class="error small" role="alert">{{ ai_error }}</p>{% endif %}
         {% if ai_enabled %}
-        <form method="post" action="/incidents/{{ i.id }}/assess" hx-post="/incidents/{{ i.id }}/assess" hx-target="#incident-{{ i.id }}" hx-swap="outerHTML">
+        <form method="post" action="/incidents/{{ i.id }}/assess" hx-post="/incidents/{{ i.id }}/assess" hx-target="#incident-{{ i.id }}" hx-swap="outerHTML" hx-sync="#incident-{{ i.id }}:abort">
           <button type="submit" class="btn btn-ai">{{ _("Neu bewerten") if a else _("KI-Einschätzung anfordern") }}</button>
           <span class="muted small">{{ _("Gesendet werden nur Regel, Stufe, Hersteller und ggf. die Domain – kein Name, keine IP/MAC.") }}</span>
         </form>
         {% endif %}
       </section>
       {% endif %}
-      <form class="incident-actions" method="post" action="/incidents/{{ i.id }}/status" hx-post="/incidents/{{ i.id }}/status" hx-target="#incident-{{ i.id }}" hx-swap="outerHTML" hx-disabled-elt="#incident-{{ i.id }} button">
+      {# hx-sync: Ein Statuswechsel geht vor. Sonst tauscht eine späte KI-Antwort die Karte aus,
+         und sie zeigt den alten Stand, obwohl das Gerät schon getrennt ist. #}
+      <form class="incident-actions" method="post" action="/incidents/{{ i.id }}/status" hx-post="/incidents/{{ i.id }}/status" hx-target="#incident-{{ i.id }}" hx-swap="outerHTML" hx-disabled-elt="#incident-{{ i.id }} button" hx-sync="#incident-{{ i.id }}:replace">
         <label class="field">{{ _("Notiz") }}
           <input type="text" name="note" maxlength="500" value="{{ i.note }}" placeholder="{{ _('z. B. Besuch, Gastgerät') }}">
         </label>
