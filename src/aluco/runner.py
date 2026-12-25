@@ -455,6 +455,9 @@ def build_runner(cfg: Config, store: Store) -> Runner:
             if cfg.firewall.enabled
             else "OPNSENSE_* und ALUCO_FIREWALL_WRITE=true",
         )
+    # Sichtbar machen, ob die Einstellung ankommt – ohne die Netze selbst zu nennen.
+    if cfg.exclude_nets:
+        log.info("%d Netz(e) ausgenommen (ALUCO_EXCLUDE_NETS)", len(cfg.exclude_nets))
     if cfg.adguard_url:
         client = HttpJsonClient(cfg.adguard_url, cfg.adguard_user, cfg.adguard_password)
         dns_sources.append(AdGuardHome(client))
