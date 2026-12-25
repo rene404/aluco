@@ -6,11 +6,14 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 
+from aluco.adapters.netalertx import NetAlertX
 from aluco.config import Config
+from aluco.model import DeviceSighting
 from aluco.runner import build_runner
 from aluco.store import Store
 from aluco.web import WebConfig
@@ -52,25 +55,43 @@ def _environment(service: str) -> dict[str, str]:
     return dict(re.findall(r"^      ([A-Z][A-Z0-9_]*): (.*)$", env[1], re.MULTILINE))
 
 
+RUNNER = {"NETALERTX_URL": "http://192.0.2.10", "NETALERTX_API_TOKEN": "t"}
+DASHBOARD = {"ALUCO_DASHBOARD_PASSWORD": "x" * 12}
+# Manche Variablen liest der Code nur, wenn eine andere gesetzt ist, z. B. den Schlüssel des
+# gewählten KI-Anbieters. Darum mehrere Umgebungen.
+VARIANTS: tuple[dict[str, str], ...] = (
+    {},
+    {"ALUCO_AI_ENABLED": "true", "ALUCO_AI_PROVIDER": "claude", "ANTHROPIC_API_KEY": "k"},
+    {
+        "ALUCO_AI_ENABLED": "true",
+        "ALUCO_AI_PROVIDER": "openrouter",
+        "ALUCO_AI_MODEL": "a/b",
+        "OPENROUTER_API_KEY": "k",
+    },
+)
+
+
 @pytest.mark.parametrize(
     ("service", "load", "env"),
-    [
-        (
-            "aluco",
-            Config.from_env,
-            {"NETALERTX_URL": "http://192.0.2.10", "NETALERTX_API_TOKEN": "t"},
-        ),
-        ("aluco-web", WebConfig.from_env, {"ALUCO_DASHBOARD_PASSWORD": "x" * 12}),
-    ],
+    [("aluco", Config.from_env, RUNNER), ("aluco-web", WebConfig.from_env, DASHBOARD)],
 )
 def test_container_gets_every_variable_the_code_reads(
     service: str, load: Callable[[dict[str, str]], object], env: dict[str, str]
 ) -> None:
-    recorder = _Recorder(env)
-    load(recorder)
-    assert len(recorder.read) > 10  # sonst prüft der Test nichts
-    missing = recorder.read - _environment(service).keys()
-    assert missing == NOT_PASSED[service].keys()
+    read: set[str] = set()
+    for variant in VARIANTS:
+        recorder = _Recorder(env | variant)
+        load(recorder)
+        read |= recorder.read
+    assert {"ANTHROPIC_API_KEY", "OPENROUTER_API_KEY"} <= read  # sonst prüft der Test zu wenig
+    assert read - _environment(service).keys() == NOT_PASSED[service].keys()
+
+
+@pytest.mark.parametrize("service", ["aluco", "aluco-web"])
+def test_no_value_is_fixed_in_compose(service: str) -> None:
+    """Ein fester Wert überstimmt die ``.env`` genauso still wie eine fehlende Zeile."""
+    fixed = {k for k, v in _environment(service).items() if not v.startswith("${" + k + ":-")}
+    assert fixed == {"ALUCO_DB_PATH"}  # Pfad im Container, nicht einstellbar
 
 
 def test_every_documented_variable_is_used_in_compose() -> None:
@@ -86,12 +107,17 @@ def test_excluded_networks_reach_the_runner_unchanged() -> None:
     assert _environment("aluco")["ALUCO_EXCLUDE_NETS"] == "${ALUCO_EXCLUDE_NETS:-}"
 
 
-def test_runner_logs_how_many_networks_are_excluded(
-    store: Store, tmp_path: Path, caplog: pytest.LogCaptureFixture
+def test_excluded_networks_take_effect_and_are_logged(
+    store: Store, tmp_path: Path, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    env = {
-        "NETALERTX_URL": "http://192.0.2.10",
-        "NETALERTX_API_TOKEN": "t",
+    """Von der Einstellung bis zum Inventar, so wie der Dienst den Runner baut."""
+    now = datetime(2026, 1, 1, tzinfo=UTC)
+    seen = [
+        DeviceSighting(mac="00:00:5e:00:53:01", at=now, ip="192.0.2.20", online=True),
+        DeviceSighting(mac="00:00:5e:00:53:02", at=now, ip="198.51.100.20", online=True),
+    ]
+    monkeypatch.setattr(NetAlertX, "fetch_sightings", lambda _self: list(seen))
+    env = RUNNER | {
         "ALUCO_DB_PATH": str(tmp_path / "a.db"),
         "ALUCO_THREAT_FEEDS": "off",
         "ALUCO_NRD_FEEDS": "off",
@@ -100,6 +126,8 @@ def test_runner_logs_how_many_networks_are_excluded(
     with caplog.at_level("INFO", logger="aluco"):
         build_runner(Config.from_env(env), store)
         assert "ALUCO_EXCLUDE_NETS" not in caplog.text
-        build_runner(Config.from_env(env | nets), store)
+        runner = build_runner(Config.from_env(env | nets), store)
     assert "2 Netz(e) ausgenommen" in caplog.text
     assert "198.51.100" not in caplog.text
+    runner.run_once(now=now)
+    assert [d.mac for d in store.devices()] == ["00:00:5e:00:53:01"]
