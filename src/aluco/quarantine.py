@@ -9,13 +9,14 @@ from __future__ import annotations
 
 import json
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from time import monotonic
 from typing import Any, Protocol
 
 from aluco.adapters.base import AdapterError
+from aluco.config import Network, in_networks, plain_ip
 from aluco.i18n import _
 from aluco.incidents import ALLOWED_TRANSITIONS, IncidentService, TransitionError
 from aluco.model import (
@@ -56,7 +57,12 @@ class QuarantineError(RuntimeError):
 
 
 def disconnect(
-    store: Any, blocker: Blocker, incident_id: int, note: str = "", now: datetime | None = None
+    store: Any,
+    blocker: Blocker,
+    incident_id: int,
+    note: str = "",
+    now: datetime | None = None,
+    exclude_nets: tuple[Network, ...] = (),
 ) -> Any:
     """Gerät eines Vorfalls trennen: Vermerk, dann Firewall, dann Status.
 
@@ -86,6 +92,9 @@ def disconnect(
     device = store.device(incident.device_mac) if incident.device_mac else None
     if device is None:
         raise TransitionError(_("Gerät nicht im Inventar – Trennen nicht möglich"))
+    # Zuerst: Die übrigen Gründe nennen womöglich ein Gerät aus dem ausgenommenen Netz.
+    if device.ip and in_networks(device.ip, exclude_nets):
+        raise TransitionError(_excluded_refusal(device.label, device.ip))
     refusal = disconnect_refusal(store, device, now)
     if refusal:
         raise TransitionError(refusal)
@@ -199,6 +208,15 @@ def _lost(store: Any, mac: str, ip: str, now: datetime) -> str | None:
             ip=ip,
         )
     return disconnect_refusal(store, device, now)
+
+
+def _excluded_refusal(label: str, ip: str) -> str:
+    return _(
+        "{label}: Die Adresse {ip} liegt in einem ausgenommenen Netz (ALUCO_EXCLUDE_NETS). "
+        "Dort sperrt Aluco nicht",
+        label=label,
+        ip=ip,
+    )
 
 
 def _too_slow() -> str:
@@ -386,7 +404,13 @@ class SyncResult:
     failed: int = 0  # Sperren, deren Prüfung an einem unerwarteten Fehler scheiterte
 
 
-def resync(store: Any, blocker: Blocker, now: datetime | None = None) -> SyncResult:
+def resync(
+    store: Any,
+    blocker: Blocker,
+    now: datetime | None = None,
+    exclude_nets: tuple[Network, ...] = (),
+    online_excluded: Mapping[str, Collection[str]] | None = None,
+) -> SyncResult:
     """Sperrliste mit der Firewall abgleichen (jeder Lauf).
 
     Eine Sperre gilt einer Adresse. Darum zuerst: Wer hält die gesperrte Adresse heute?
@@ -405,6 +429,11 @@ def resync(store: Any, blocker: Blocker, now: datetime | None = None) -> SyncRes
       Sperre und wenn das Gerät auch jetzt getrennt werden dürfte (``disconnect_refusal``).
       Bis die alte Adresse nachweislich entfernt ist, nennt der Vermerk beide. Bleibt eine
       zurück, entfernt Aluco sie im nächsten Lauf, bevor die Sperre erneut folgt.
+    - Liegt die gesperrte Adresse in einem ausgenommenen Netz (``exclude_nets``), ist der Inhaber
+      laut Datenbank veraltet. Dann zählt nur ``online_excluded``: gesperrte Adresse → MAC-Adressen,
+      die in diesem Lauf damit online waren. Ist es nachweislich nur ein anderes Gerät, gilt
+      dasselbe wie oben. Sonst bleibt die Sperre, und Aluco meldet das einmal. In ein solches
+      Netz folgt keine Sperre. Meldungen nennen kein Gerät daraus.
 
     Jede Abweichung wird einmal gemeldet (Chronik + Push), bis sie verschwunden ist. Ein
     wiederholter Lauf nach einem Teilfehler findet den Zwischenstand vor und ruft nichts
@@ -420,6 +449,13 @@ def resync(store: Any, blocker: Blocker, now: datetime | None = None) -> SyncRes
     current: dict[str, str] = {}
     active = blocker.blocked() if blocks else set()
 
+    def online(ip: str) -> Collection[str]:
+        return (online_excluded or {}).get(plain_ip(ip) or "", ())
+
+    def only_other(ip: str, mac: str) -> bool:
+        """Nachweislich nur ein anderes Gerät ist mit der Adresse online."""
+        return bool(online(ip)) and mac not in online(ip)
+
     def clock() -> datetime:
         """Jetzt – ein langer Lauf übernähme Vermerke sonst mit einer veralteten Zeit."""
         return now + timedelta(seconds=monotonic() - started)
@@ -430,9 +466,19 @@ def resync(store: Any, blocker: Blocker, now: datetime | None = None) -> SyncRes
         # einmal gemeldet – dringend. Umgekehrt nicht.
         holder = store.device_by_ip(ip)
         urgent = holder is not None and holder.mac != mac and not holder.can_disconnect
-        urgent = urgent and kind != "block_missing"  # dort ist die Adresse frei
+        excluded = in_networks(ip, exclude_nets)
+        if excluded:
+            urgent = only_other(ip, mac)
+        # Bei ``block_missing`` ist die Adresse frei, ``block_excluded`` ist kein Konflikt.
+        urgent = urgent and kind not in ("block_missing", "block_excluded")
         if reported.get(key) not in ({f"{kind}!"} if urgent else {kind, f"{kind}!"}):
             result.warnings.append(_report(store, mac, label, ip, kind, detail, now))
+            if excluded and urgent:
+                result.urgent = True
+        # Dort hängt der Inhaber an diesem einen Lauf: Kommt und geht das andere Gerät, ist die
+        # dringende Meldung trotzdem schon erledigt.
+        if excluded and reported.get(key) == f"{kind}!":
+            urgent = True
         current[key] = f"{kind}!" if urgent else kind
 
     def keep(mac: str) -> None:
@@ -441,8 +487,12 @@ def resync(store: Any, blocker: Blocker, now: datetime | None = None) -> SyncRes
             if key in reported:
                 current.setdefault(key, reported[key])
 
-    def urgent_for(ip: str) -> str:
-        """Name des heutigen Inhabers; ein geschützter macht die Meldung dringend."""
+    def urgent_for(ip: str, mac: str) -> str:
+        """Name des heutigen Inhabers; ein geschützter macht die Meldung dringend. In einem
+        ausgenommenen Netz (typisch: Firmennetz) ist jedes andere Gerät ein solcher Fall, aber
+        keines wird genannt. Dort setzt erst die Meldung selbst die Dringlichkeit."""
+        if in_networks(ip, exclude_nets):
+            return str(_("ein anderes Gerät"))
         holder = store.device_by_ip(ip)
         if holder is None:
             return str(_("ein anderes Gerät"))
@@ -463,6 +513,8 @@ def resync(store: Any, blocker: Blocker, now: datetime | None = None) -> SyncRes
         if gone and not stuck:
             if _forget(store, claimed, label, now, holder):
                 result.released.append(f"{label}: {ip}")
+                if in_networks(ip, exclude_nets):  # ein anderes Gerät war betroffen
+                    result.urgent = True
             return
         # Steht die zweite Adresse noch, darf der Vermerk nicht weg.
         store.swap_block(claimed, {**block, "state": BlockState.RELEASE_FAILED})
@@ -489,7 +541,7 @@ def resync(store: Any, blocker: Blocker, now: datetime | None = None) -> SyncRes
                 return
             block = cleaned
             if block["other_ip"] is not None:
-                flag(mac, label, left, "move_unfinished", urgent_for(left), _other_key(mac))
+                flag(mac, label, left, "move_unfinished", urgent_for(left, mac), _other_key(mac))
         stuck = block["other_ip"] is not None
         if block["state"] is BlockState.PENDING:
             # Vor dem Firewall-Aufruf übernehmen: Ein neues Trennen oder Freigeben wartet dann.
@@ -498,7 +550,7 @@ def resync(store: Any, blocker: Blocker, now: datetime | None = None) -> SyncRes
                 keep(mac)
                 return
             if ip in active:
-                urgent_for(ip)
+                urgent_for(ip, mac)
             own = block["origin"] is BlockOrigin.ALUCO
             if own and not _remove(blocker, ip):
                 flag(mac, label, ip, "disconnect_unfinished")
@@ -507,6 +559,8 @@ def resync(store: Any, blocker: Blocker, now: datetime | None = None) -> SyncRes
                 deleted = store.delete_block(mac, ip, claimed["blocked_at"])
             if deleted:
                 foreign = "foreign" if ip in active and not own else ""
+                if ip in active and in_networks(ip, exclude_nets):
+                    result.urgent = result.urgent or only_other(ip, mac)
                 result.warnings.append(
                     _report(store, mac, label, ip, "disconnect_undone", foreign, now)
                 )
@@ -517,26 +571,48 @@ def resync(store: Any, blocker: Blocker, now: datetime | None = None) -> SyncRes
                 return
             if not stuck:  # sonst muss erst auch die zweite Adresse weg sein
                 # Nicht mehr wirksam, aber vielleicht noch gespeichert.
-                dissolve(block, label, urgent_for(ip))
+                dissolve(block, label, urgent_for(ip, mac))
             return
-        holder = store.device_by_ip(ip)
-        if holder is not None and holder.mac != mac:
-            urgent_for(ip)
+        excluded = in_networks(ip, exclude_nets)
+        if excluded:
+            macs = online(ip)
+            taken = only_other(ip, mac)
+            if block["state"] is BlockState.RELEASE_FAILED and mac not in macs:
+                taken = True  # war schon nachgewiesen, nur das Entfernen scheiterte
+        else:
+            holder = store.device_by_ip(ip)
+            taken = holder is not None and holder.mac != mac
+        if taken:
+            name = urgent_for(ip, mac)
             if block["origin"] is not BlockOrigin.ALUCO:
                 if block["state"] is not BlockState.CONFLICT:
                     with store.transaction():
                         store.set_block_state(mac, BlockState.CONFLICT)
-                flag(mac, label, ip, "block_conflict", holder.label)
+                flag(mac, label, ip, "block_conflict", name)
             else:
-                dissolve(block, label, holder.label)
+                dissolve(block, label, name)
+            return
+        moved = device is not None and device.ip and device.ip != ip
+        if excluded:  # nur ein Gerät, das anderswo online ist, hat das Netz verlassen
+            moved = moved and device.online and not in_networks(device.ip, exclude_nets)
+        if excluded and block["state"] is not BlockState.ACTIVE and set(macs) != {mac}:
+            keep(mac)  # Nicht zu sehen heißt hier nicht, dass der Konflikt vorbei ist.
             return
         if block["state"] is not BlockState.ACTIVE:
             with store.transaction():  # Konflikt vorbei: Adresse wieder beim gesperrten Gerät
                 store.set_block_state(mac, BlockState.ACTIVE)
             block = {**block, "state": BlockState.ACTIVE}
+            if excluded and mac in reported:  # Eine neue Übernahme ist wieder dringend.
+                reported[mac] = reported[mac].rstrip("!")
         if device is not None and not device.can_disconnect:
             result.urgent = True
             flag(mac, label, ip, "block_protected")
+            return
+        if excluded and not moved:
+            if reported.get(mac) == "block_conflict":  # schon gemeldet, dass sie nicht folgt
+                keep(mac)
+                return
+            flag(mac, label, ip, "block_excluded")
             return
         if device is None or not device.ip or device.ip == ip:
             return
@@ -545,6 +621,8 @@ def resync(store: Any, blocker: Blocker, now: datetime | None = None) -> SyncRes
                 keep(mac)
             return
         refusal = disconnect_refusal(store, device, now)
+        if in_networks(device.ip, exclude_nets):
+            refusal = _excluded_refusal(label, device.ip)
         other = _recorded_for(store, device.ip, mac)
         if other is not None:
             refusal = _(
@@ -560,11 +638,11 @@ def resync(store: Any, blocker: Blocker, now: datetime | None = None) -> SyncRes
             flag(mac, label, ip, "follow_failed", device.ip)
         elif outcome == "lost":
             new = str(device.ip)
-            flag(mac, label, new, "move_unfinished", urgent_for(new), _other_key(mac))
+            flag(mac, label, new, "move_unfinished", urgent_for(new, mac), _other_key(mac))
         elif outcome != "skipped":
             result.moved.append(f"{label}: {ip} → {device.ip}")
             if outcome == "stuck":
-                flag(mac, label, ip, "move_unfinished", urgent_for(ip), _other_key(mac))
+                flag(mac, label, ip, "move_unfinished", urgent_for(ip, mac), _other_key(mac))
 
     checked: set[str] = set()
     try:
@@ -730,6 +808,14 @@ def _report(store: Any, mac: str, label: str, ip: str, kind: str, other: str, no
         detail = _(
             "IP {ip} steht nicht mehr im Quarantäne-Alias. Aluco sperrt nicht von selbst neu "
             "– in Aluco freigeben oder erneut trennen.",
+            ip=ip,
+        )
+    elif kind == "block_excluded":
+        title = _("{label}: Sperre in einem ausgenommenen Netz", label=label)
+        detail = _(
+            "IP {ip} liegt in einem Netz aus ALUCO_EXCLUDE_NETS. Aluco hebt die Sperre nur auf, "
+            "wenn nachweislich ein anderes Gerät mit der Adresse online ist. Soll sie weg, in "
+            "Aluco freigeben.",
             ip=ip,
         )
     elif kind == "block_protected":

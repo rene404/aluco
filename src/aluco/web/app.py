@@ -47,10 +47,13 @@ from aluco.config import (
     AiSettings,
     ConfigError,
     FirewallSettings,
+    Network,
     agent_settings_from_env,
     ai_settings_from_env,
     db_path_from_env,
     firewall_settings_from_env,
+    in_networks,
+    parse_networks,
 )
 from aluco.devices import (
     DeviceBlockedError,
@@ -134,6 +137,8 @@ class WebConfig:
     language: str = "de"  # ALUCO_LANGUAGE: de | en
     agent: AgentSettings = field(default_factory=AgentSettings)
     theme: Theme = field(default_factory=Theme)  # ALUCO_UI_ACCENT
+    # ALUCO_EXCLUDE_NETS: Geräte mit einer Adresse darin trennt das Dashboard nicht.
+    exclude_nets: tuple[Network, ...] = ()
 
     @classmethod
     def from_env(cls, env: dict[str, str] | None = None) -> WebConfig:
@@ -161,6 +166,7 @@ class WebConfig:
             firewall=firewall_settings_from_env(e),
             agent=agent_settings_from_env(e),
             theme=_theme(e.get("ALUCO_UI_ACCENT")),
+            exclude_nets=parse_networks(e.get("ALUCO_EXCLUDE_NETS")),
             trust_proxy=e.get("ALUCO_WEB_TRUST_PROXY", "").lower() in {"1", "true", "yes"},
             language=_language(e.get("ALUCO_LANGUAGE")),
             allowed_hosts=tuple(
@@ -246,6 +252,7 @@ def create_app(
         firewall_enabled=blocker is not None,
         firewall_read_only=firewall_read_only,
         may_disconnect=lambda d: allows(d, Action.DISCONNECT),
+        excluded=lambda d: in_networks(d.ip, cfg.exclude_nets),
         has_dns_data=lambda d: allows(d, Action.DNS_CAPTURE),
     )
     templates.filters["local"] = lambda dt: dt.astimezone(tz).strftime(i18n._("%d.%m.%Y %H:%M"))
@@ -439,7 +446,13 @@ def create_app(
             with store() as s:
                 try:
                     if new_status is IncidentStatus.DISCONNECTED:
-                        updated = disconnect(s, blocker, incident_id, note=note)  # type: ignore[arg-type]
+                        updated = disconnect(
+                            s,
+                            blocker,  # type: ignore[arg-type]
+                            incident_id,
+                            note=note,
+                            exclude_nets=cfg.exclude_nets,
+                        )
                     else:
                         with s.transaction():
                             updated = IncidentService(s).transition(

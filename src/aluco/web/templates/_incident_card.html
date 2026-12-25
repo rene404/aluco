@@ -51,6 +51,8 @@
           {% if is_open %}
           {% if firewall_enabled and d and d.can_disconnect and not may_disconnect(d) %}
           <button type="button" class="btn btn-disabled" disabled title="{{ _('Noch nicht eingestuft – erst einstufen, dann trennen') }}">{{ _("Trennen") }}</button>
+          {% elif firewall_enabled and d and d.can_disconnect and excluded(d) %}
+          <button type="button" class="btn btn-disabled" disabled title="{{ _('Ausgenommenes Netz (ALUCO_EXCLUDE_NETS) – hier sperrt Aluco nicht') }}">{{ _("Trennen") }}</button>
           {% elif firewall_enabled and d and d.can_disconnect and d.ip %}
           <button type="submit" name="status" value="disconnected" class="btn btn-danger" hx-vals='{"confirm": "ja"}' hx-confirm="{{ _('{label} ({ip}) wirklich vom Internet trennen? Freigeben geht im Gerätedetail.', label=d.label, ip=d.ip) }}">{{ _("Trennen") }}</button>
           {% elif firewall_enabled and d and not d.can_disconnect %}
