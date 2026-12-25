@@ -2,7 +2,13 @@
 
 Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions follow [SemVer](https://semver.org/).
 
-## [Unreleased]
+## [0.12.0] – 2026-12-25
+
+Safer firewall blocks, and the Disconnect button works for the first time. `ALUCO_EXCLUDE_NETS` takes effect in the Docker installation. Stored incidents and DNS queries are used only for the right device and trust level. **Read this before you update:**
+
+- **If you connected OPNsense, release all disconnected devices before the update** and check the alias (see "Before updating from 0.11.0 or earlier" in `docs/operations.md`). Aluco now writes to the firewall only with `ALUCO_FIREWALL_WRITE=true`.
+- **Make a backup** (`scripts/update.sh` does it): the database moves from schema v13 to v15, and older versions refuse it.
+- **Disconnect and Release were tested only with a simulated firewall**, not with a real OPNsense. Try them with a device of your own first.
 
 ### Changed
 - **Aluco writes to the firewall only with `ALUCO_FIREWALL_WRITE=true`.** Before, setting `OPNSENSE_URL` was enough for Aluco to add and remove entries in the quarantine alias – when you disconnect a device, and on its own on every run when it checks the blocks. Now the default is read-only: the ARP table is still used, but Disconnect and Release are disabled and the runner does not touch the alias. **If you use OPNsense to disconnect devices, add `ALUCO_FIREWALL_WRITE=true` to `.env` after the update**, once you have checked the effect in a test network you are authorised to change (see `docs/opnsense.md`). An unknown value stops the start. **Blocks that already exist are no longer checked while writing is off**: if another device gets a blocked address, it stays without internet and Aluco does not report it. The runner logs an error at start while such blocks exist; the dashboard says why Disconnect and Release are not available. **Release disconnected devices before the update** and check the alias (see "Before updating from 0.11.0 or earlier" in `docs/operations.md`).
@@ -308,6 +314,7 @@ First version: software for **stage 0** (inventory + DNS log without rebuilding 
 - Dashboard without built-in HTTPS – a reverse proxy with TLS is recommended.
 - NetAlertX scan and continuous operation on the Raspberry Pi not yet tested.
 
+[0.12.0]: https://github.com/rene404/aluco/releases/tag/v0.12.0
 [0.11.0]: https://github.com/rene404/aluco/releases/tag/v0.11.0
 [0.10.0]: https://github.com/rene404/aluco/releases/tag/v0.10.0
 [0.9.0]: https://github.com/rene404/aluco/releases/tag/v0.9.0
