@@ -34,7 +34,7 @@ Then `docker compose up -d aluco aluco-web`.
 
 For read-only use, the API key needs only **Diagnostics: ARP Table**: that is the only call Aluco makes then. Without the alias privileges, the firewall itself refuses any change. Whether OPNsense accepts a key with only this privilege has not been tested.
 
-**Blocks that already exist when writing is off** (for example after updating from 0.11 or earlier, where `OPNSENSE_URL` alone was enough):
+**Blocks that already exist when writing is off** (for example after updating from 0.11 or earlier, where `OPNSENSE_URL` alone was enough). It is better to release them before the update, see [operations.md](operations.md#before-updating-from-0110-or-earlier):
 
 - They stay in the alias, and Aluco keeps them on record: the device is still shown as disconnected, and it cannot be put on the protection list or marked as company device until it is released.
 - They are **not checked** any more. If another device gets a blocked address from DHCP – in the worst case a company device – it stays without internet and Aluco does not report it. The runner logs an error at every start while such blocks exist.
