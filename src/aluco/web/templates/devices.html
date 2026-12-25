@@ -6,7 +6,7 @@
     <h1>{{ _("Geräte") }}</h1>
     <p class="muted">{{ _("{total} Geräte · {online} online · {offline} offline. Ein Klick öffnet Verlauf, Domains und Einstellungen.", total=total, online=online, offline=offline) }}</p>
   </div>
-  <form class="search search-lg" method="get" action="/devices" role="search" hx-get="/devices" hx-trigger="input changed delay:250ms from:find input, search from:find input" hx-target="#device-grid" hx-select="#device-grid" hx-swap="outerHTML" hx-push-url="true">
+  <form class="search search-lg" method="get" action="/devices" role="search" hx-get="/devices" hx-trigger="input changed delay:250ms from:find input, search from:find input" hx-target="#device-grid" hx-select="#device-grid" hx-select-oob="#notice" hx-swap="outerHTML" hx-push-url="true">
     <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-3.5-3.5"></path></svg>
     <input type="search" name="q" value="{{ q }}" placeholder="{{ _('Name, IP, MAC oder Hersteller') }}" aria-label="{{ _('Geräte durchsuchen') }}">
     <input type="hidden" name="trust" value="{{ trust_filter }}">
