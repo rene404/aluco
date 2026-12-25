@@ -213,6 +213,39 @@ def test_timeout_after_the_entry_was_set_takes_it_back(store: Store) -> None:
     assert _status(store, incident_id) is IncidentStatus.NEW
 
 
+@pytest.mark.parametrize("arrives", [True, False], ids=["wirkt-später", "wirkt-nie"])
+def test_entry_that_takes_effect_after_a_timeout_is_removed(store: Store, arrives: bool) -> None:
+    """Beim Nachsehen fehlt der Eintrag noch, die Firewall wird erst danach fertig."""
+    incident_id = _known(store)
+    firewall = Firewall()
+    firewall.before_block = _raise(AdapterError("Zeitüberschreitung"))
+    with pytest.raises(AdapterError) as failed:
+        disconnect(store, firewall, incident_id, now=T0)
+    assert IP_A in failed.value.__notes__[0]  # die Antwort nennt die Adresse
+    if arrives:
+        firewall.ips.add(IP_A)
+    _all_recorded(store, firewall)
+    resync(store, firewall, now=T0 + MINUTE / 2)  # zu früh: Der Eintrag könnte noch kommen
+    assert store.block(MAC_A) is not None
+
+    assert len(resync(store, firewall, now=T0 + 2 * MINUTE).warnings) == 1
+    assert firewall.ips == set() and store.block(MAC_A) is None
+    assert _status(store, incident_id) is IncidentStatus.NEW
+    firewall.before_block = lambda: None
+    disconnect(store, firewall, incident_id, now=T0 + 3 * MINUTE)  # geht danach wieder
+    assert firewall.ips == {IP_A}
+
+
+def test_refused_login_leaves_no_record(store: Store) -> None:
+    """HTTP 401/403: Die Firewall hat sicher nichts eingetragen, niemand muss warten."""
+    incident_id = _known(store)
+    firewall = Firewall()
+    firewall.before_block = _raise(AdapterError("Zugriff verweigert", auth=True))
+    with pytest.raises(AdapterError) as failed:
+        disconnect(store, firewall, incident_id, now=T0)
+    assert store.block(MAC_A) is None and not hasattr(failed.value, "__notes__")
+
+
 def test_timeout_and_firewall_gone_keeps_the_record_until_resync(store: Store) -> None:
     incident_id = _known(store)
     firewall = Firewall()
@@ -684,7 +717,7 @@ def test_failed_attempt_does_not_restore_a_record_on_an_address_now_used(
     def meanwhile() -> None:
         firewall.before_block = lambda: None
         disconnect(other, firewall, theirs, now=T0 + MINUTE)
-        raise AdapterError("Zeitüberschreitung")
+        raise AdapterError("abgelehnt", auth=True)
 
     firewall.before_block = meanwhile
     with pytest.raises(AdapterError):

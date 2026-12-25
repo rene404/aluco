@@ -126,7 +126,7 @@ def disconnect(
         origin = _origin(previous, device.ip, active)
         if not blocked:
             store.put_block(device.mac, device.ip, now, incident_id, origin, BlockState.PENDING)
-    called = False
+    called = unsure = False
     try:
         if not blocked:
             # Noch einmal lesen: Bis zum Vermerk konnte eine Freigabe die Adresse entfernen.
@@ -141,8 +141,9 @@ def disconnect(
                 raise QuarantineError(_too_slow())
             check(device.mac, device.ip)
             # Stand sie schon da, stammt der Eintrag nicht von diesem Aufruf: nicht zurücknehmen.
-            called = device.ip not in present
+            called = unsure = device.ip not in present
             blocker.block(device.ip)
+            unsure = False
         with store.transaction(immediate=True):
             check(device.mac, device.ip)
             unchanged = (
@@ -174,9 +175,19 @@ def disconnect(
     except Exception as e:
         if not blocked:
             own, undone = called and origin is BlockOrigin.ALUCO, False
+            unsure = unsure and _may_follow(e)
             try:
                 undone = _undo(
-                    store, blocker, device.mac, device.ip, own, now, incident_id, previous, clock
+                    store,
+                    blocker,
+                    device.mac,
+                    device.ip,
+                    own,
+                    now,
+                    incident_id,
+                    previous,
+                    clock,
+                    unsure,
                 )
             except Exception:  # der ursprüngliche Fehler zählt, der Vermerk steht noch
                 log.exception("Trennen von %s ließ sich nicht zurücknehmen", device.ip)
@@ -294,13 +305,14 @@ def _undo(
     incident_id: int,
     previous: dict[str, Any] | None,
     clock: Callable[[], datetime],
+    unsure: bool,
 ) -> bool:
     """Gescheitertes Trennen zurücknehmen; der Vermerk geht erst, wenn der Eintrag weg ist.
-    False: Der eigene Eintrag steht (vielleicht) noch."""
+    False: Der eigene Eintrag steht (vielleicht) noch oder kann noch kommen (``unsure``)."""
     current = store.block(mac)
     if current is not None and (current["ip"], current["blocked_at"]) != (ip, at):
         return True  # inzwischen neu getrennt – dieser Vermerk gehört einem anderen Vorgang
-    if own and not _remove(blocker, ip):
+    if own and not _remove(blocker, ip, unsure):
         # Hier läuft nichts mehr, worauf jemand fünf Minuten warten müsste.
         expires = clock() - PENDING_GRACE + RETRY_GRACE
         with store.transaction(immediate=True):
@@ -716,9 +728,9 @@ def _follow(store: Any, blocker: Blocker, block: dict[str, Any], new: str, at: d
             return "skipped"
     called = False
 
-    def back() -> bool:
+    def back(unsure: bool = False) -> bool:
         """Zurück zur alten Adresse. False: Die neue steht (vielleicht) noch im Alias."""
-        after, gone = dict(block), not called or _remove(blocker, new)
+        after, gone = dict(block), not called or _remove(blocker, new, unsure)
         if not gone:
             after.update(other_ip=new, other_origin=BlockOrigin.ALUCO)
         store.swap_block(moving, after)
@@ -738,7 +750,7 @@ def _follow(store: Any, blocker: Blocker, block: dict[str, Any], new: str, at: d
         called = moving["other_origin"] is BlockOrigin.ALUCO
         blocker.block(new)
     except Exception as e:
-        back()
+        back(_may_follow(e))
         if not isinstance(e, AdapterError | QuarantineError):
             raise
         log.warning("Sperre %s ließ sich nicht auf %s nachführen: %s", old, new, e)
@@ -764,11 +776,20 @@ def _follow(store: Any, blocker: Blocker, block: dict[str, Any], new: str, at: d
     return "moved" if gone else "stuck"
 
 
-def _remove(blocker: Blocker, ip: str) -> bool:
-    """Adresse aus dem Alias nehmen und nachprüfen. False: steht (vielleicht) noch drin."""
+def _may_follow(error: Exception) -> bool:
+    """Kann ein gescheitertes Eintragen noch wirken? Nach einer Zeitüberschreitung arbeitet die
+    Firewall womöglich weiter. Nur eine abgelehnte Anmeldung schließt das sicher aus."""
+    return not (isinstance(error, AdapterError) and error.auth)
+
+
+def _remove(blocker: Blocker, ip: str, unsure: bool = False) -> bool:
+    """Adresse aus dem Alias nehmen und nachprüfen. False: steht (vielleicht) noch drin.
+
+    ``unsure``: Das Eintragen ist gerade gescheitert und wirkt vielleicht erst noch. Dass die
+    Adresse jetzt fehlt, beweist dann nichts; ein späterer Lauf sieht noch einmal nach."""
     try:
         if ip not in blocker.listed():
-            return True
+            return not unsure
         blocker.unblock(ip)
         return ip not in blocker.listed()
     except AdapterError as e:

@@ -129,12 +129,16 @@ def test_release_that_frees_only_one_address_is_no_success(store: Store) -> None
     _nothing_lost(store, firewall)
 
 
-def test_failed_block_changes_nothing_and_is_retried(store: Store) -> None:
+@pytest.mark.parametrize("refused", [False, True], ids=["zeitüberschreitung", "abgelehnt"])
+def test_failed_block_keeps_the_old_address_and_is_retried(store: Store, refused: bool) -> None:
     _moved(store, firewall := Firewall())
     before = store.block(MAC_A)
-    firewall.before_block = _raise(AdapterError("Zeitüberschreitung"))
+    assert before is not None
+    firewall.before_block = _raise(AdapterError("Fehler", auth=refused))
     assert len(resync(store, firewall, now=T0 + MINUTE).warnings) == 1
-    assert store.block(MAC_A) == before and firewall.ips == {IP_A}
+    # Ohne klare Ablehnung kann der Eintrag noch kommen: Der Vermerk nennt die neue Adresse.
+    second = {} if refused else {"other_ip": IP_B, "other_origin": BlockOrigin.ALUCO}
+    assert store.block(MAC_A) == {**before, **second} and firewall.ips == {IP_A}
     assert resync(store, firewall, now=T0 + 2 * MINUTE).warnings == []
     assert _events(store, "follow_failed") == 1
     firewall.before_block = lambda: None
@@ -155,6 +159,19 @@ def test_timeout_with_effect_keeps_the_new_address_recorded(store: Store) -> Non
     firewall.down, firewall.after_block = False, lambda: None
     resync(store, firewall, now=T0 + 2 * MINUTE)
     assert firewall.ips == {IP_B} and _addresses(store) == (IP_B, None, "active")
+
+
+def test_entry_that_takes_effect_after_a_failed_move_is_removed(store: Store) -> None:
+    """Die Firewall wird erst nach dem Nachsehen fertig, und das Gerät ist schon weiter."""
+    _moved(store, firewall := Firewall())
+    firewall.before_block = _raise(AdapterError("Zeitüberschreitung"))
+    resync(store, firewall, now=T0 + MINUTE)
+    firewall.ips.add(IP_B)
+    _nothing_lost(store, firewall)
+    firewall.before_block = lambda: None
+    _seen(store, MAC_A, IP_C, T0 + 5 * MINUTE)
+    resync(store, firewall, now=T0 + 6 * MINUTE)
+    assert firewall.ips == {IP_C} and _addresses(store) == (IP_C, None, "active")
 
 
 def test_no_second_move_while_the_old_address_is_stuck(store: Store) -> None:
@@ -615,7 +632,7 @@ def test_failed_disconnect_does_not_restore_an_address_of_another_device(store: 
 
     def other_device() -> None:
         store.put_block(MAC_B, IP_C, T0, None, BlockOrigin.ALUCO, BlockState.ACTIVE)
-        raise AdapterError("Zeitüberschreitung")
+        raise AdapterError("abgelehnt", auth=True)
 
     _known(store, MAC_B, IP_C)
     firewall.before_block = other_device
@@ -631,7 +648,7 @@ def test_failed_disconnect_restores_both_addresses(store: Store) -> None:
     )
     before = store.block(MAC_A)
     firewall = Firewall()  # beide Einträge von Hand entfernt
-    firewall.before_block = _raise(AdapterError("Zeitüberschreitung"))
+    firewall.before_block = _raise(AdapterError("abgelehnt", auth=True))
     with pytest.raises(AdapterError):
         disconnect(store, firewall, _incident(store, MAC_A, "zweiter"), now=T0 + MINUTE)
     assert store.block(MAC_A) == before
