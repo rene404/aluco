@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import ipaddress
 import logging
 import shutil
 import urllib.error
@@ -14,7 +13,7 @@ from typing import Any
 from aluco import dns_silence
 from aluco.adapters.base import AdapterError, DeviceSource, DnsSource
 from aluco.ai import AssessmentError, Assessor, assess_incident, may_assess
-from aluco.config import Config, FirewallSettings, Network
+from aluco.config import Config, FirewallSettings, Network, in_networks, plain_ip
 from aluco.engine import Engine, RunResult
 from aluco.health import Problem, check_sources
 from aluco.i18n import _
@@ -157,7 +156,11 @@ class Runner:
                 new_cursors[dns_source.name] = max(q.at for q in fetched).isoformat()
 
         # Ausgeschlossene Netze vor der Engine verwerfen: kein Inventar, keine DNS-Daten.
+        online_excluded: dict[str, set[str]] = {}
         if self._exclude:
+            online_excluded = self._online_at_blocked(
+                [s for s in sightings if self._excluded(s.ip)]
+            )
             sightings = [s for s in sightings if not self._excluded(s.ip)]
             queries = [q for q in queries if not self._excluded(q.client_ip)]
 
@@ -174,7 +177,12 @@ class Runner:
 
         if self._blocker is not None:
             try:
-                sync = resync(self._store, self._blocker)
+                sync = resync(
+                    self._store,
+                    self._blocker,
+                    exclude_nets=self._exclude,
+                    online_excluded=online_excluded,
+                )
                 for change in sync.moved:
                     log.info("Getrenntes Gerät mit neuer IP nachgeführt: %s", change)
                 for change in sync.released:
@@ -292,13 +300,25 @@ class Runner:
             log.debug("DNS-Stille nicht geprüft: Lücke in den AdGuard-Daten")
 
     def _excluded(self, ip: str | None) -> bool:
-        if not ip:
-            return False
-        try:
-            address = ipaddress.ip_address(ip)
-        except ValueError:
-            return False
-        return any(address in net for net in self._exclude)
+        return in_networks(ip, self._exclude)
+
+    def _online_at_blocked(self, dropped: list[DeviceSighting]) -> dict[str, set[str]]:
+        """Wer ist in ausgenommenen Netzen mit einer *gesperrten* Adresse online?
+
+        Nur für den Abgleich der Sperren und nur im Speicher: Diese MAC-Adressen werden weder
+        gespeichert noch protokolliert. Ohne ``online=True`` ist es nur die letzte bekannte
+        Adresse und beweist nichts.
+        """
+        if self._blocker is None or not dropped:
+            return {}
+        blocks = self._store.blocks().values()
+        wanted = {plain_ip(str(b[k])) for b in blocks for k in ("ip", "other_ip") if b[k]}
+        online: dict[str, set[str]] = {}
+        for s in dropped:
+            ip = plain_ip(s.ip)
+            if s.online is True and ip is not None and ip in wanted:
+                online.setdefault(ip, set()).add(s.mac)
+        return online
 
     def _pending_assessments(
         self,

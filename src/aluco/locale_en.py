@@ -590,6 +590,18 @@ EN: dict[str, str] = {
     "Für die Adresse {ip} besteht noch eine Sperre von {other} – erst dort freigeben": (
         "Address {ip} still has a block recorded for {other} – release that device first"
     ),
+    "{label}: Die Adresse {ip} liegt in einem ausgenommenen Netz (ALUCO_EXCLUDE_NETS). Dort sperrt Aluco nicht": (
+        "{label}: the address {ip} is in an excluded network (ALUCO_EXCLUDE_NETS). "
+        "Aluco does not block there"
+    ),
+    "Ausgenommenes Netz (ALUCO_EXCLUDE_NETS) – hier sperrt Aluco nicht": (
+        "Excluded network (ALUCO_EXCLUDE_NETS) – Aluco does not block here"
+    ),
+    "{label}: Sperre in einem ausgenommenen Netz": "{label}: block in an excluded network",
+    "IP {ip} liegt in einem Netz aus ALUCO_EXCLUDE_NETS. Aluco hebt die Sperre nur auf, wenn nachweislich ein anderes Gerät mit der Adresse online ist. Soll sie weg, in Aluco freigeben.": (
+        "IP {ip} is in a network from ALUCO_EXCLUDE_NETS. Aluco lifts the block only if another "
+        "device is proven to be online with this address. To remove it, release it in Aluco."
+    ),
     "{label} hat die Adresse {ip} währenddessen abgegeben – nicht getrennt": (
         "{label} gave up the address {ip} in the meantime – not disconnected"
     ),

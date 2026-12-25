@@ -285,6 +285,7 @@ def event_tone(e: Event) -> str:
         "disk_low",
         "block_missing",
         "block_protected",
+        "block_excluded",
         "disconnect_undone",
     ):
         return "sev-medium"

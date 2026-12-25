@@ -37,6 +37,20 @@ def parse_networks(raw: str | None, name: str = "ALUCO_EXCLUDE_NETS") -> tuple[N
     return tuple(nets)
 
 
+def plain_ip(ip: str | None) -> str | None:
+    """Einheitliche Schreibweise; ``::ffff:a.b.c.d`` ist die IPv4-Adresse darin."""
+    try:
+        address = ipaddress.ip_address(ip or "")
+    except ValueError:
+        return None
+    return str(getattr(address, "ipv4_mapped", None) or address)
+
+
+def in_networks(ip: str | None, nets: tuple[Network, ...]) -> bool:
+    plain = plain_ip(ip) if nets else None
+    return plain is not None and any(ipaddress.ip_address(plain) in net for net in nets)
+
+
 @dataclass(frozen=True, slots=True)
 class AiSettings:
     enabled: bool = False
