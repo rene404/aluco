@@ -57,8 +57,8 @@ From 0.12.0 on, Aluco writes to the firewall only with `ALUCO_FIREWALL_WRITE=tru
 
 **Do this before the update**, while the old version can still release devices:
 
-1. Open each disconnected device in the dashboard and choose **Release**. Reload the page: it must no longer say that the device is disconnected. Older versions do not show a message if the release failed.
-2. Check the quarantine alias in OPNsense (*Firewall → Diagnostics → Aliases*). It should contain only entries you added yourself. Older versions could leave an address behind after a failed disconnect; remove such an entry in OPNsense if no device is shown as disconnected with this address.
+1. Open each disconnected device in the dashboard (the device list marks them as "Disconnected – no internet") and choose **Release**. Reload the page: it must no longer say that the device is disconnected. Older versions do not show a message if the release failed.
+2. Check the quarantine alias in OPNsense (*Firewall → Diagnostics → Aliases*). It should contain only entries you added yourself. Older versions could leave an address behind after a failed or repeated disconnect. If no device is shown as disconnected with such an address, remove the entry in OPNsense, also under *Firewall → Aliases*: it may be stored there twice.
 3. Update.
 
 If you have already updated: set `ALUCO_FIREWALL_WRITE=true`, release the devices, and check the alias in the same way. Removing the `OPNSENSE_*` settings does not lift a block, neither before nor after the update.
