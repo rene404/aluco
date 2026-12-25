@@ -15,18 +15,19 @@ Only the latest release (see [CHANGELOG.md](CHANGELOG.md)); fixes land in `devel
 
 ## Known issues in 0.9.0 to 0.11.0
 
-There is no release with the fixes for 1 to 4 yet; they are planned for 0.12.0. Older versions have further issues, see below.
+There is no release with the fixes for 1 to 5 yet; they are planned for 0.12.0. Older versions have further issues, see below.
 
 1. **`ALUCO_EXCLUDE_NETS` has no effect in the Docker installation.** `compose.yaml` does not pass the setting to the container. Networks you excluded in `.env` are still monitored, without a message.
 2. **A firewall block can hit another device.** A block applies to an IP address. If the address changes hands, the new device can be cut off from the internet, in some cases without a report. A failed or interrupted disconnect can leave an address blocked that Aluco has no record of.
 3. **DNS queries can be assigned to the wrong device** if an address changed hands since the last run. After an outage of AdGuard Home, this can affect many queries.
 4. **Lowering the trust level does not cover stored incidents.** After you set a device to `guest`, its earlier incidents can still be shown or pushed. After you change it from `known` to `iot`, earlier incidents from the laptop agent can also still be sent to the AI.
-5. **0.9.0 installs AdGuard Home v1.0.1**, which can be crashed easily ([GHSA-8xv2-p3c9-j63f](https://github.com/AdguardTeam/golibs/security/advisories/GHSA-8xv2-p3c9-j63f)). Fixed in 0.10.0.
+5. **The Disconnect button in the dashboard does nothing.** The server refuses the request because the button does not send the confirmation, and the dashboard shows no message. The device stays online. If you tried to cut a device off with it, assume that it still has internet access. Older versions are affected as well.
+6. **0.9.0 installs AdGuard Home v1.0.1**, which can be crashed easily ([GHSA-8xv2-p3c9-j63f](https://github.com/AdguardTeam/golibs/security/advisories/GHSA-8xv2-p3c9-j63f)). Fixed in 0.10.0.
 
 **Until you update:**
 
 - Do not run company devices in the monitored network, even if you excluded their network with `ALUCO_EXCLUDE_NETS`.
-- Do not disconnect devices with Aluco. Release the ones that are disconnected and check the alias, as described in [docs/operations.md](docs/operations.md#before-updating-from-0110-or-earlier). Then remove the `OPNSENSE_*` settings if you do not need the ARP table, and run `docker compose up -d`. **Removing the settings alone does not lift any block.**
+- Do not rely on Aluco to disconnect a device; block it in your router or firewall instead. If the dashboard shows a device as disconnected anyway, release it, and check the alias, as described in [docs/operations.md](docs/operations.md#before-updating-from-0110-or-earlier). Then remove the `OPNSENSE_*` settings if you do not need the ARP table, and run `docker compose up -d`. **Removing the settings alone does not lift any block.**
 
 ## Known issues in 0.8.1 and earlier
 
