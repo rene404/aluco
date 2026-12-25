@@ -11,6 +11,7 @@ import ipaddress
 import json
 import os
 import re
+import sqlite3
 import time
 from collections.abc import Awaitable, Callable, Iterator
 from contextlib import contextmanager
@@ -182,6 +183,20 @@ def _language(raw: str | None) -> str:
         return i18n.parse_language(raw)
     except i18n.LanguageError as exc:
         raise ConfigError(f"ALUCO_LANGUAGE: {exc}") from exc
+
+
+def _with_notes(error: Exception, text: str | None = None) -> str:
+    """Fehlertext samt Hinweisen, z. B. dass eine Adresse vielleicht noch gesperrt ist."""
+    return " ".join([text or str(error), *getattr(error, "__notes__", ())])
+
+
+def _database_busy(error: sqlite3.OperationalError) -> Response:
+    """Der Runner schreibt gerade und gab die Datenbank nicht rechtzeitig frei. Jeder andere
+    Datenbankfehler bleibt ein Fehler."""
+    if getattr(error, "sqlite_errorcode", 0) & 0xFF != sqlite3.SQLITE_BUSY:
+        raise error
+    text = i18n._("Die Datenbank ist gerade belegt – bitte in einigen Minuten erneut versuchen.")
+    return PlainTextResponse(_with_notes(error, text), status_code=503)
 
 
 def create_app(
@@ -430,14 +445,18 @@ def create_app(
                             updated = IncidentService(s).transition(
                                 incident_id, new_status, note=note
                             )
-                except KeyError:
-                    return PlainTextResponse(i18n._("Vorfall nicht gefunden"), status_code=404)
+                except KeyError as e:
+                    text = _with_notes(e, i18n._("Vorfall nicht gefunden"))
+                    return PlainTextResponse(text, status_code=404)
                 except TransitionError as e:
-                    return PlainTextResponse(str(e), status_code=409)
+                    return PlainTextResponse(_with_notes(e), status_code=409)
                 except (AdapterError, QuarantineError) as e:
                     return PlainTextResponse(
-                        i18n._("Trennen fehlgeschlagen: {error}", error=e), status_code=502
+                        i18n._("Trennen fehlgeschlagen: {error}", error=_with_notes(e)),
+                        status_code=502,
                     )
+                except sqlite3.OperationalError as e:
+                    return _database_busy(e)
                 return updated, {d.mac: d for d in s.devices()}, s.assessments()
 
         outcome = await run_in_threadpool(work)
@@ -656,6 +675,8 @@ def create_app(
                     return PlainTextResponse(
                         i18n._("Freigeben fehlgeschlagen: {error}", error=e), status_code=502
                     )
+                except sqlite3.OperationalError as e:
+                    return _database_busy(e)
             return None
 
         failed = await run_in_threadpool(work)

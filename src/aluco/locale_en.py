@@ -590,6 +590,15 @@ EN: dict[str, str] = {
     "Für die Adresse {ip} besteht noch eine Sperre von {other} – erst dort freigeben": (
         "Address {ip} still has a block recorded for {other} – release that device first"
     ),
+    "{label} hat die Adresse {ip} währenddessen abgegeben – nicht getrennt": (
+        "{label} gave up the address {ip} in the meantime – not disconnected"
+    ),
+    "IP {ip} ist vielleicht noch gesperrt. Aluco räumt in einem der nächsten Läufe auf.": (
+        "IP {ip} may still be blocked. Aluco cleans this up in one of the next runs."
+    ),
+    "Die Datenbank ist gerade belegt – bitte in einigen Minuten erneut versuchen.": (
+        "The database is busy – please try again in a few minutes."
+    ),
     "Die Sperre von {label} wurde währenddessen aufgehoben – nicht getrennt": (
         "The block of {label} was lifted in the meantime – not disconnected"
     ),
