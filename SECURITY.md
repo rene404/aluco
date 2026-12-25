@@ -31,7 +31,7 @@ There is no release with the fixes for 1 to 5 yet; they are planned for 0.12.0. 
 
 ## Known issues in 0.8.1 and earlier
 
-These are fixed since 0.9.0, except for the issues listed above. They concern home networks in which a device can appear that Aluco has not been told about yet – most of all a company laptop that connects through a second network adapter (new MAC address).
+These are fixed since 0.9.0, except for the issues listed above. Points 3 and 4 only concern blocks that were set without the button in the dashboard (see 2 and 5 above). They all concern home networks in which a device can appear that Aluco has not been told about yet – most of all a company laptop that connects through a second network adapter (new MAC address).
 
 1. **Unclassified devices were evaluated.** Aluco stored and evaluated the DNS queries of every device that was not marked as a company device, from the first run on – including devices with trust level `unknown`.
 2. **Their data left the device page.** Domains of such a device could reach the AI assessment, push alerts (with device name and domain), the MCP server, and a laptop agent could run on it.
