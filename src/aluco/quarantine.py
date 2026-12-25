@@ -63,6 +63,7 @@ def disconnect(
     note: str = "",
     now: datetime | None = None,
     exclude_nets: tuple[Network, ...] = (),
+    confirmed_ip: str | None = None,
 ) -> Any:
     """Gerät eines Vorfalls trennen: Vermerk, dann Firewall, dann Status.
 
@@ -88,13 +89,19 @@ def disconnect(
     if incident is None:
         raise KeyError(incident_id)
     if IncidentStatus.DISCONNECTED not in ALLOWED_TRANSITIONS[incident.status]:
-        raise TransitionError(f"{incident.status} → getrennt ist nicht erlaubt")
+        new = IncidentStatus.DISCONNECTED
+        raise TransitionError(_("{old} → {new} ist nicht erlaubt", old=incident.status, new=new))
     device = store.device(incident.device_mac) if incident.device_mac else None
     if device is None:
         raise TransitionError(_("Gerät nicht im Inventar – Trennen nicht möglich"))
     # Zuerst: Die übrigen Gründe nennen womöglich ein Gerät aus dem ausgenommenen Netz.
     if device.ip and in_networks(device.ip, exclude_nets):
         raise TransitionError(_excluded_refusal(device.label, device.ip))
+    if confirmed_ip is not None and confirmed_ip != device.ip:
+        # Die Zustimmung galt der Adresse in der Rückfrage. Weiter unten gilt nur ``device.ip``.
+        raise TransitionError(
+            _("Die Adresse von {label} hat sich geändert – Seite neu laden", label=device.label)
+        )
     refusal = disconnect_refusal(store, device, now)
     if refusal:
         raise TransitionError(refusal)

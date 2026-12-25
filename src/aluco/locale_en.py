@@ -245,6 +245,9 @@ EN: dict[str, str] = {
         "Aluco would keep the block on record."
     ),
     "Unbekannter Status": "Unknown status",
+    "Die Adresse von {label} hat sich geändert – Seite neu laden": (
+        "The address of {label} has changed – reload the page"
+    ),
     "Trennen muss bestätigt werden": "Disconnecting must be confirmed",
     "Trennen fehlgeschlagen: {error}": "Disconnecting failed: {error}",
     "Vorfall nicht gefunden": "Incident not found",

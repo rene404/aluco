@@ -8,8 +8,10 @@ Rückfrage, keine Bestätigung, und der Server lehnt ab.
 from __future__ import annotations
 
 import json
+import sqlite3
 from html.parser import HTMLParser
 from pathlib import Path
+from typing import Any
 
 import pytest
 from starlette.testclient import TestClient
@@ -19,10 +21,11 @@ from aluco.engine import Engine
 from aluco.model import DeviceSighting, TrustLevel, utcnow
 from aluco.store import Store
 from aluco.web import WebConfig, create_app
-from tests.conftest import IP_A, MAC_A
+from tests.conftest import IP_A, IP_B, MAC_A, MAC_B
 
 ORIGIN = {"Origin": "http://testserver"}
 HX = {"HX-Request": "true"} | ORIGIN
+DAY = ("2026-12-01T00:00:00+00:00", "2026-12-01T00:00:00+00:00")
 
 
 class Firewall:
@@ -63,26 +66,37 @@ def client(tmp_path: Path, firewall: Firewall) -> TestClient:
     now = utcnow()
     engine = Engine(s)
     engine.process([DeviceSighting(mac="00:00:5e:00:53:09", at=now)], now=now, learn_only=True)
-    engine.process([DeviceSighting(mac=MAC_A, at=now, ip=IP_A, online=True)], now=now)
-    set_trust(s, MAC_A, TrustLevel.IOT)
+    for mac, ip, name in ((MAC_B, IP_B, "geraet-b"), (MAC_A, IP_A, "geraet-a")):
+        engine.process(
+            [DeviceSighting(mac=mac, at=now, ip=ip, online=True, hostname=name)], now=now
+        )
+        set_trust(s, mac, TrustLevel.IOT)
     s.close()
     app = create_app(WebConfig(db_path=path, password="x" * 12), blocker=firewall)
     client = TestClient(app, follow_redirects=False)
     assert client.post("/login", data={"password": "x" * 12}, headers=ORIGIN).status_code == 303
+    client.db = path  # type: ignore[attr-defined]
     return client
 
 
 def _button(client: TestClient) -> dict[str, str]:
     tags = Tags(client.get("/incidents").text).found
-    return next(t for t in tags if t["tag"] == "button" and t.get("value") == "disconnected")
+    buttons = [t for t in tags if t["tag"] == "button" and t.get("value") == "disconnected"]
+    assert len(buttons) == 2
+    return next(t for t in buttons if IP_A in t["hx-confirm"])
+
+
+def _press(client: TestClient, button: dict[str, str]) -> Any:
+    data = {button["name"]: button["value"], "note": ""} | json.loads(button["hx-vals"])
+    return client.post(button["hx-post"], data=data, headers=HX)
 
 
 def test_button_sends_its_own_confirmation(client: TestClient, firewall: Firewall) -> None:
     """Genau das senden, was am Knopf steht: Das Gerät ist danach getrennt."""
     button = _button(client)
-    assert IP_A in button["hx-confirm"]
-    data = {button["name"]: button["value"], "note": ""} | json.loads(button["hx-vals"])
-    r = client.post(button["hx-post"], data=data, headers=HX)
+    assert "geraet-a" in button["hx-confirm"] and IP_A in button["hx-confirm"]
+    assert not {"hx-target", "hx-trigger"} & button.keys()  # Ziel vom Formular, Klick löst aus
+    r = _press(client, button)
     assert r.status_code == 200, r.text
     assert firewall.ips == {IP_A}
 
@@ -93,11 +107,41 @@ def test_without_confirmation_nothing_is_blocked(client: TestClient, firewall: F
     assert r.status_code == 400 and firewall.ips == set()
 
 
+def test_form_never_contains_the_confirmation(client: TestClient) -> None:
+    """Sonst sperrt der Knopf ohne JavaScript, ohne dass jemand gefragt wurde."""
+    fields = [t for t in Tags(client.get("/incidents").text).found if t["tag"] != "button"]
+    assert not [t for t in fields if t.get("name") in ("confirm", "ip")]
+
+
+def test_confirmation_is_for_the_address_shown(client: TestClient, firewall: Firewall) -> None:
+    button = _button(client)
+    s = Store(client.db)  # type: ignore[attr-defined]
+    now = utcnow()
+    moved = DeviceSighting(mac=MAC_A, at=now, ip="198.51.100.77", online=True)
+    Engine(s).process([moved], now=now)
+    s.close()
+    r = _press(client, button)
+    assert r.status_code == 409 and "hat sich geändert" in r.text
+    assert firewall.ips == set()
+
+
+def test_card_is_locked_while_a_request_runs(client: TestClient) -> None:
+    forms = [t for t in Tags(client.get("/incidents").text).found if t["tag"] == "form"]
+    forms = [t for t in forms if t.get("hx-post", "").endswith("/status")]
+    assert len(forms) == 2
+    for form in forms:
+        assert form["hx-disabled-elt"] == form["hx-target"] + " button"
+
+
 def test_every_question_belongs_to_the_element_that_sends(client: TestClient) -> None:
     pages = [client.get("/incidents").text]
     button = _button(client)
-    client.post("/incidents/1/status", data={"status": "disconnected", "confirm": "ja"}, headers=HX)
+    assert _press(client, button).status_code == 200
     pages.append(client.get(f"/devices/{MAC_A}").text)
+    with sqlite3.connect(client.db) as db:  # type: ignore[attr-defined]
+        db.execute("UPDATE devices SET trust = 'unknown' WHERE mac = ?", (MAC_B,))
+        db.execute("INSERT INTO device_domains VALUES (?, 'alt.example', ?, ?)", (MAC_B, *DAY))
+    pages.append(client.get(f"/devices/{MAC_B}").text)
     asking = [t for p in pages for t in Tags(p).found if {"hx-confirm", "hx-vals"} & t.keys()]
-    assert button in asking and len(asking) >= 2  # Trennen und Freigeben
+    assert button in asking and len(asking) == 4  # 2x Trennen, Freigeben, Altdaten löschen
     assert all("hx-post" in t for t in asking)

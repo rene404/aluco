@@ -428,6 +428,8 @@ def create_app(
         except ValueError:
             return PlainTextResponse(i18n._("Unbekannter Status"), status_code=400)
         note = str(form.get("note", ""))[:500]
+        # Adresse aus der Rückfrage; ohne Angabe (kein Aufruf über den Knopf) kein Vergleich.
+        confirmed_ip = str(form["ip"]) if "ip" in form else None
         if new_status is IncidentStatus.DISCONNECTED:
             # Nur mit Firewall und ausdrücklicher Bestätigung – nie ein Schein-Status.
             if blocker is None:
@@ -452,6 +454,7 @@ def create_app(
                             incident_id,
                             note=note,
                             exclude_nets=cfg.exclude_nets,
+                            confirmed_ip=confirmed_ip,
                         )
                     else:
                         with s.transaction():
