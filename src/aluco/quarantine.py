@@ -452,6 +452,10 @@ def resync(
     def online(ip: str) -> Collection[str]:
         return (online_excluded or {}).get(plain_ip(ip) or "", ())
 
+    def only_other(ip: str, mac: str) -> bool:
+        """Nachweislich nur ein anderes Gerät ist mit der Adresse online."""
+        return bool(online(ip)) and mac not in online(ip)
+
     def clock() -> datetime:
         """Jetzt – ein langer Lauf übernähme Vermerke sonst mit einer veralteten Zeit."""
         return now + timedelta(seconds=monotonic() - started)
@@ -464,7 +468,7 @@ def resync(
         urgent = holder is not None and holder.mac != mac and not holder.can_disconnect
         excluded = in_networks(ip, exclude_nets)
         if excluded:
-            urgent = any(m != mac for m in online(ip))
+            urgent = only_other(ip, mac)
         # Bei ``block_missing`` ist die Adresse frei, ``block_excluded`` ist kein Konflikt.
         urgent = urgent and kind not in ("block_missing", "block_excluded")
         if reported.get(key) not in ({f"{kind}!"} if urgent else {kind, f"{kind}!"}):
@@ -556,7 +560,7 @@ def resync(
             if deleted:
                 foreign = "foreign" if ip in active and not own else ""
                 if ip in active and in_networks(ip, exclude_nets):
-                    result.urgent = result.urgent or any(m != mac for m in online(ip))
+                    result.urgent = result.urgent or only_other(ip, mac)
                 result.warnings.append(
                     _report(store, mac, label, ip, "disconnect_undone", foreign, now)
                 )
@@ -572,7 +576,7 @@ def resync(
         excluded = in_networks(ip, exclude_nets)
         if excluded:
             macs = online(ip)
-            taken = bool(macs) and mac not in macs
+            taken = only_other(ip, mac)
             if block["state"] is BlockState.RELEASE_FAILED and mac not in macs:
                 taken = True  # war schon nachgewiesen, nur das Entfernen scheiterte
         else:
@@ -591,21 +595,23 @@ def resync(
         moved = device is not None and device.ip and device.ip != ip
         if excluded:  # nur ein Gerät, das anderswo online ist, hat das Netz verlassen
             moved = moved and device.online and not in_networks(device.ip, exclude_nets)
-        unsettled = block["state"] is BlockState.CONFLICT or (
-            block["state"] is not BlockState.ACTIVE and not moved
-        )
-        if excluded and unsettled and set(macs) != {mac}:
+        if excluded and block["state"] is not BlockState.ACTIVE and set(macs) != {mac}:
             keep(mac)  # Nicht zu sehen heißt hier nicht, dass der Konflikt vorbei ist.
             return
         if block["state"] is not BlockState.ACTIVE:
             with store.transaction():  # Konflikt vorbei: Adresse wieder beim gesperrten Gerät
                 store.set_block_state(mac, BlockState.ACTIVE)
             block = {**block, "state": BlockState.ACTIVE}
+            if excluded and mac in reported:  # Eine neue Übernahme ist wieder dringend.
+                reported[mac] = reported[mac].rstrip("!")
         if device is not None and not device.can_disconnect:
             result.urgent = True
             flag(mac, label, ip, "block_protected")
             return
         if excluded and not moved:
+            if reported.get(mac) == "block_conflict":  # schon gemeldet, dass sie nicht folgt
+                keep(mac)
+                return
             flag(mac, label, ip, "block_excluded")
             return
         if device is None or not device.ip or device.ip == ip:

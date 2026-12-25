@@ -416,3 +416,53 @@ def test_every_spelling_of_an_ipv4_net_works(raw: str, ip: str) -> None:
 def test_ipv6_nets_still_contain_mapped_addresses() -> None:
     assert in_networks(f"::ffff:{WORK}", parse_networks("::/0"))
     assert not in_networks(WORK, parse_networks("::/0"))
+
+
+def _at_home(online: bool) -> Seen:
+    return (MAC_A, IP_A, online)
+
+
+@pytest.mark.parametrize("own", [False, True], ids=["fremder-eintrag", "nicht-eingestuft"])
+def test_device_that_comes_and_goes_at_home_is_reported_once(
+    store: Store, push: Push, own: bool
+) -> None:
+    """Kein anderes Gerät beteiligt; die Sperre darf ihm nur nicht folgen."""
+    firewall = _blocked(store, BlockOrigin.ALUCO if own else BlockOrigin.PREEXISTING)
+    if own:
+        set_trust(store, MAC_A, TrustLevel.UNKNOWN)
+    for n in range(8):
+        _run(store, firewall, LATER + n * MINUTE, _at_home(n % 2 == 0))
+    assert push.sent == ["3"] and firewall.ips == {WORK}
+
+
+def test_device_that_alternates_between_both_nets_is_reported_once(
+    store: Store, push: Push
+) -> None:
+    firewall = _blocked(store, BlockOrigin.PREEXISTING)
+    for n in range(8):
+        seen = _at_home(True) if n % 2 == 0 else (MAC_A, WORK, True)
+        _run(store, firewall, LATER + n * MINUTE, seen)
+    assert push.sent == ["3"] and firewall.ips == {WORK}
+
+
+@pytest.mark.parametrize("days", [1, 30])
+def test_new_takeover_after_a_settled_conflict_is_urgent_again(
+    store: Store, push: Push, days: int
+) -> None:
+    firewall = _blocked(store, BlockOrigin.PREEXISTING)
+    _run(store, firewall, LATER, _at_home(True), (STRANGER, WORK, True))
+    assert push.sent == ["5"]
+    _run(store, firewall, LATER + MINUTE, (MAC_A, WORK, True))
+    assert _state(store) is BlockState.ACTIVE and push.sent == ["5"]
+    _run(store, firewall, LATER + timedelta(days=days), (STRANGER, WORK, True))
+    assert _state(store) is BlockState.CONFLICT and push.sent == ["5", "5"]
+
+
+def test_both_online_is_not_urgent_but_a_takeover_is(store: Store, push: Push) -> None:
+    firewall = _blocked(store, BlockOrigin.PREEXISTING)
+    _run(store, firewall, LATER, _at_home(True))
+    for n in (1, 2):
+        _run(store, firewall, LATER + n * MINUTE, *STAYS["beide"])
+    assert push.sent == ["3"]
+    _run(store, firewall, LATER + 3 * MINUTE, (STRANGER, WORK, True))
+    assert push.sent == ["3", "5"]

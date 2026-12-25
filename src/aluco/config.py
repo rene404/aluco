@@ -31,13 +31,9 @@ def parse_networks(raw: str | None, name: str = "ALUCO_EXCLUDE_NETS") -> tuple[N
         if not item.strip():
             continue
         try:
-            net = ipaddress.ip_network(item.strip(), strict=False)
+            nets.append(ipaddress.ip_network(item.strip(), strict=False))
         except ValueError as exc:
             raise ConfigError(f"{name}: {item.strip()!r} ist kein Netz") from exc
-        mapped = getattr(net.network_address, "ipv4_mapped", None)
-        if mapped is not None and net.prefixlen >= 96:  # ::ffff:a.b.c.d/120 → a.b.c.d/24
-            net = ipaddress.ip_network((mapped, net.prefixlen - 96))
-        nets.append(net)
     return tuple(nets)
 
 
@@ -54,8 +50,15 @@ def in_networks(ip: str | None, nets: tuple[Network, ...]) -> bool:
     plain = plain_ip(ip) if nets else None
     if ip is None or plain is None:
         return False
-    forms = {ipaddress.ip_address(ip), ipaddress.ip_address(plain)}
-    return any(form in net for form in forms for net in nets)
+    address = ipaddress.ip_address(plain)
+    if any(form in net for form in (ipaddress.ip_address(ip), address) for net in nets):
+        return True
+    if address.version == 6:
+        return False
+    # Auch das Netz kann so geschrieben sein: ::ffff:198.51.100.0/120. Ein größeres IPv6-Netz
+    # wie ::/0 meint keine IPv4-Adressen.
+    mapped = ipaddress.ip_address(f"::ffff:{address}")
+    return any(net.version == 6 and net.prefixlen >= 96 and mapped in net for net in nets)
 
 
 @dataclass(frozen=True, slots=True)
