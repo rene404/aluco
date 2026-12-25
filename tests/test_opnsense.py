@@ -365,12 +365,13 @@ def test_protected_devices_are_never_blocked(
     assert blocker.ips == set()
 
 
-def test_firewall_failure_changes_nothing(store: Store) -> None:
+def test_firewall_failure_leaves_the_incident_open(store: Store) -> None:
     iid = _incident_for(store)
     with pytest.raises(AdapterError):
         disconnect(store, FakeBlocker(fail=True), iid)
     assert store.incident_by_id(iid).status is IncidentStatus.NEW  # type: ignore[union-attr]
-    assert store.block(MAC_A) is None
+    # Der Eintrag könnte noch wirken: Der Vermerk bleibt unfertig, bis ein Lauf nachsieht.
+    assert store.block(MAC_A)["state"] == "pending"  # type: ignore[index]
 
 
 def test_no_ip_no_block(store: Store) -> None:
