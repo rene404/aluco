@@ -45,7 +45,7 @@ It is based on a separate history (`incident_history`) with only rule, time, sta
 | Quarantine VLAN | Cleanest separation, needs VLAN-capable access points (roadmap). |
 | ARP spoofing | Fragile, not a permanent solution. |
 
-Rule: disconnect only at the push of a button, with confirmation. The only automatic action is "unknown new device → quarantine". The protected list (infrastructure and marked devices) can never be blocked.
+Rule: disconnect only at the push of a button, with confirmation. Aluco never disconnects a device on its own. The protected list (infrastructure and marked devices) can never be blocked.
 
 ## Laptops
 

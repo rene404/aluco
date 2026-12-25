@@ -33,14 +33,16 @@
         {% endif %}
         {% if ai_error %}<p class="error small" role="alert">{{ ai_error }}</p>{% endif %}
         {% if ai_enabled %}
-        <form method="post" action="/incidents/{{ i.id }}/assess" hx-post="/incidents/{{ i.id }}/assess" hx-target="#incident-{{ i.id }}" hx-swap="outerHTML">
+        <form method="post" action="/incidents/{{ i.id }}/assess" hx-post="/incidents/{{ i.id }}/assess" hx-target="#incident-{{ i.id }}" hx-swap="outerHTML" hx-sync="#incident-{{ i.id }}:abort">
           <button type="submit" class="btn btn-ai">{{ _("Neu bewerten") if a else _("KI-Einschätzung anfordern") }}</button>
           <span class="muted small">{{ _("Gesendet werden nur Regel, Stufe, Hersteller und ggf. die Domain – kein Name, keine IP/MAC.") }}</span>
         </form>
         {% endif %}
       </section>
       {% endif %}
-      <form class="incident-actions" method="post" action="/incidents/{{ i.id }}/status" hx-post="/incidents/{{ i.id }}/status" hx-target="#incident-{{ i.id }}" hx-swap="outerHTML">
+      {# hx-sync: Ein Statuswechsel geht vor. Sonst tauscht eine späte KI-Antwort die Karte aus,
+         und sie zeigt den alten Stand, obwohl das Gerät schon getrennt ist. #}
+      <form class="incident-actions" method="post" action="/incidents/{{ i.id }}/status" hx-post="/incidents/{{ i.id }}/status" hx-target="#incident-{{ i.id }}" hx-swap="outerHTML" hx-disabled-elt="#incident-{{ i.id }} button" hx-sync="#incident-{{ i.id }}:replace">
         <label class="field">{{ _("Notiz") }}
           <input type="text" name="note" maxlength="500" value="{{ i.note }}" placeholder="{{ _('z. B. Besuch, Gastgerät') }}">
         </label>
@@ -54,7 +56,9 @@
           {% elif firewall_enabled and d and d.can_disconnect and excluded(d) %}
           <button type="button" class="btn btn-disabled" disabled title="{{ _('Ausgenommenes Netz (ALUCO_EXCLUDE_NETS) – hier sperrt Aluco nicht') }}">{{ _("Trennen") }}</button>
           {% elif firewall_enabled and d and d.can_disconnect and d.ip %}
-          <button type="submit" name="status" value="disconnected" class="btn btn-danger" hx-vals='{"confirm": "ja"}' hx-confirm="{{ _('{label} ({ip}) wirklich vom Internet trennen? Freigeben geht im Gerätedetail.', label=d.label, ip=d.ip) }}">{{ _("Trennen") }}</button>
+          {# Eigenes hx-post: Sendet das Formular, übergeht htmx Rückfrage und Bestätigung am Knopf.
+             "confirm" nie als Formularfeld: Sonst bestätigt jeder Knopf, und ohne JavaScript fragt niemand. #}
+          <button type="submit" name="status" value="disconnected" class="btn btn-danger" hx-post="/incidents/{{ i.id }}/status" hx-vals='{{ {"confirm": "ja", "ip": d.ip} | tojson }}' hx-confirm="{{ _('{label} ({ip}) wirklich vom Internet trennen? Freigeben geht im Gerätedetail.', label=d.label, ip=d.ip) }}">{{ _("Trennen") }}</button>
           {% elif firewall_enabled and d and not d.can_disconnect %}
           <button type="button" class="btn btn-disabled" disabled title="{{ _('Schutzliste oder Firmengerät – wird nie getrennt') }}">{{ _("Trennen") }}</button>
           {% elif firewall_read_only %}
