@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import contextlib
 from collections.abc import Iterator
+from dataclasses import replace
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -17,7 +18,7 @@ from starlette.testclient import TestClient
 
 import aluco.quarantine as quarantine
 from aluco.adapters.base import AdapterError
-from aluco.config import ConfigError, parse_networks
+from aluco.config import ConfigError, in_networks, parse_networks
 from aluco.devices import set_trust
 from aluco.incidents import TransitionError
 from aluco.model import BlockOrigin, BlockState, DeviceSighting, DnsQuery, TrustLevel, utcnow
@@ -26,7 +27,7 @@ from aluco.runner import Runner
 from aluco.store import Store
 from aluco.web import WebConfig, create_app
 from tests.conftest import IP_A, IP_B, MAC_A, MAC_B, T0
-from tests.test_block_record import MINUTE, Firewall, _events, _incident, _known, _seen
+from tests.test_block_record import MINUTE, Crash, Firewall, _events, _incident, _known, _seen
 
 NETS = parse_networks("198.51.100.0/24")
 WORK = "198.51.100.20"
@@ -292,3 +293,126 @@ def test_old_move_inside_an_excluded_net_is_not_followed(store: Store, push: Pus
     _run(store, firewall, T0 + 2 * MINUTE)
     assert firewall.ips == {WORK} and firewall.calls == []
     assert _events(store, "block_excluded") == 1 and push.sent == ["3"]
+
+
+# --- Kommen und Gehen -----------------------------------------------------------------------
+
+COMES_AND_GOES: tuple[tuple[Seen, ...], ...] = (((STRANGER, WORK, True),), ()) * 4
+
+
+def test_conflict_stays_while_the_device_is_in_a_normal_net(store: Store, push: Push) -> None:
+    """Das getrennte Gerät ist zu Hause, das Firmengerät kommt und geht."""
+    firewall = _blocked(store, BlockOrigin.PREEXISTING)
+    for n, seen in enumerate(COMES_AND_GOES):
+        _run(store, firewall, LATER + n * MINUTE, (MAC_A, IP_A, True), *seen)
+        assert _state(store) is BlockState.CONFLICT, n
+    assert push.sent == ["5"] and firewall.ips == {WORK}
+
+
+def test_conflict_stays_while_both_are_online(store: Store, push: Push) -> None:
+    firewall = _blocked(store, BlockOrigin.PREEXISTING)
+    _run(store, firewall, LATER, (STRANGER, WORK, True))
+    _run(store, firewall, LATER + MINUTE, *STAYS["beide"])
+    assert _state(store) is BlockState.CONFLICT and push.sent == ["5"]
+
+
+def _broken() -> None:
+    raise AdapterError("Zeitüberschreitung")
+
+
+def test_failed_lifting_is_reported_once(store: Store, push: Push) -> None:
+    firewall = _blocked(store)
+    firewall.before_unblock = _broken
+    for n, seen in enumerate(COMES_AND_GOES):
+        _run(store, firewall, LATER + 6 * n * MINUTE, *seen)
+    assert push.sent == ["5"] and _state(store) is BlockState.RELEASE_FAILED
+    # Das getrennte Gerät ist allein wieder da: Die Sperre gilt weiter.
+    firewall.before_unblock = lambda: None
+    _run(store, firewall, LATER + timedelta(hours=2), (MAC_A, WORK, True))
+    assert firewall.ips == {WORK} and _state(store) is BlockState.ACTIVE
+
+
+def test_stuck_second_address_in_an_excluded_net(store: Store, push: Push) -> None:
+    """Die Sperre folgte ins Heimnetz, die alte Adresse klemmt noch im Alias."""
+    firewall = _blocked(store)
+    firewall.before_unblock = _broken
+    _run(store, firewall, LATER, (MAC_A, IP_A, True))
+    assert firewall.ips == {IP_A, WORK} and push.sent == ["3"]
+    for n, seen in enumerate(COMES_AND_GOES, start=1):
+        _run(store, firewall, LATER + 6 * n * MINUTE, (MAC_A, IP_A, True), *seen)
+    assert push.sent == ["3", "5"]  # dringend, sobald ein anderes Gerät betroffen ist
+
+
+def test_old_conflict_does_not_make_other_messages_urgent(store: Store, push: Push) -> None:
+    firewall = _blocked(store, BlockOrigin.PREEXISTING)
+    _run(store, firewall, LATER, (STRANGER, WORK, True))
+    set_trust(store, MAC_B, TrustLevel.KNOWN)
+    disconnect(store, firewall, _incident(store, MAC_B, "zweites", LATER), now=LATER)
+    firewall.ips.discard(IP_B)  # von Hand entfernt
+    _run(store, firewall, LATER + MINUTE, (STRANGER, WORK, True))
+    assert _events(store, "block_missing") == 1 and push.sent == ["5", "3"]
+
+
+def test_offline_sighting_in_a_normal_net_is_no_move(store: Store, push: Push) -> None:
+    firewall = _blocked(store)
+    _run(store, firewall, LATER, (MAC_A, IP_A, False))
+    assert firewall.ips == {WORK} and _events(store, "block_excluded") == 1
+
+
+def test_known_device_in_an_excluded_net_is_not_named(store: Store, push: Push) -> None:
+    """Auch ein Gerät aus dem Inventar bleibt ungenannt, wenn es dort die Adresse hält."""
+    laptop = "00:00:5e:00:53:05"
+    firewall = _blocked(store, BlockOrigin.PREEXISTING)
+    _seen(store, laptop, WORK, T0 + MINUTE)
+    device = store.device(laptop)
+    assert device is not None
+    with store.transaction():
+        store.save_device(replace(device, name="GEHEIM-LAPTOP"))
+    _run(store, firewall, LATER, (laptop, WORK, True))
+    events = [e for e in store.events(limit=50) if e.tag == "block_conflict"]
+    assert len(events) == 1
+    assert "GEHEIM-LAPTOP" not in events[0].title + events[0].detail
+
+
+@pytest.mark.parametrize("taken", [True, False])
+def test_unfinished_disconnect_is_urgent_only_for_another_device(
+    store: Store, push: Push, taken: bool
+) -> None:
+    _seen(store, MAC_B, IP_B)
+    incident_id = _known(store, MAC_A, WORK)
+    firewall = Firewall()
+
+    def crash() -> None:
+        raise Crash
+
+    firewall.after_block = crash
+    with pytest.raises(Crash):
+        disconnect(store, firewall, incident_id, now=T0)
+    _run(store, firewall, LATER, *([(STRANGER, WORK, True)] if taken else []))
+    assert firewall.ips == set() and store.block(MAC_A) is None
+    assert push.sent == ["5" if taken else "3"]
+
+
+def test_refusal_does_not_name_a_protected_device(store: Store) -> None:
+    incident_id = _known(store, MAC_A, WORK)
+    _seen(store, MAC_B, OTHER_WORK)
+    with store.transaction():
+        for mac, name in ((MAC_A, "Gast"), (MAC_B, "GEHEIM-LAPTOP")):
+            device = store.device(mac)
+            assert device is not None
+            store.save_device(replace(device, name=name, hostname="gleich"))
+    set_trust(store, MAC_B, TrustLevel.COMPANY)
+    with pytest.raises(TransitionError) as error:
+        disconnect(store, Firewall(), incident_id, now=T0, exclude_nets=NETS)
+    assert "ausgenommen" in str(error.value) and "GEHEIM" not in str(error.value)
+
+
+@pytest.mark.parametrize("raw", ["198.51.100.0/24", "::ffff:198.51.100.0/120", "::ffff:0:0/96"])
+@pytest.mark.parametrize("ip", [WORK, f"::ffff:{WORK}"])
+def test_every_spelling_of_an_ipv4_net_works(raw: str, ip: str) -> None:
+    assert in_networks(ip, parse_networks(raw))
+
+
+def test_ipv6_nets_still_contain_mapped_addresses() -> None:
+    assert in_networks(f"::ffff:{WORK}", parse_networks("::/0"))
+    assert not in_networks(WORK, parse_networks("::/0"))

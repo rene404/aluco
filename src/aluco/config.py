@@ -31,9 +31,13 @@ def parse_networks(raw: str | None, name: str = "ALUCO_EXCLUDE_NETS") -> tuple[N
         if not item.strip():
             continue
         try:
-            nets.append(ipaddress.ip_network(item.strip(), strict=False))
+            net = ipaddress.ip_network(item.strip(), strict=False)
         except ValueError as exc:
             raise ConfigError(f"{name}: {item.strip()!r} ist kein Netz") from exc
+        mapped = getattr(net.network_address, "ipv4_mapped", None)
+        if mapped is not None and net.prefixlen >= 96:  # ::ffff:a.b.c.d/120 → a.b.c.d/24
+            net = ipaddress.ip_network((mapped, net.prefixlen - 96))
+        nets.append(net)
     return tuple(nets)
 
 
@@ -48,7 +52,10 @@ def plain_ip(ip: str | None) -> str | None:
 
 def in_networks(ip: str | None, nets: tuple[Network, ...]) -> bool:
     plain = plain_ip(ip) if nets else None
-    return plain is not None and any(ipaddress.ip_address(plain) in net for net in nets)
+    if ip is None or plain is None:
+        return False
+    forms = {ipaddress.ip_address(ip), ipaddress.ip_address(plain)}
+    return any(form in net for form in forms for net in nets)
 
 
 @dataclass(frozen=True, slots=True)
