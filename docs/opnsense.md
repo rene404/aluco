@@ -1,6 +1,6 @@
 # OPNsense: disconnecting devices (stage 1)
 
-As of: 2026-11-23 · tested with OPNsense 26.7 · Prerequisite: OPNsense as the firewall between the ISP router and the home network
+As of: 2026-12-26 · API access checked with OPNsense 26.7; disconnecting in 0.12.0 tested only with a simulated firewall · Prerequisite: OPNsense as the firewall between the ISP router and the home network
 
 With OPNsense, Aluco can **cut a device off from the internet** – always manually, with confirmation, never for devices on the protected list or company devices. Technically, Aluco adds the device's IP address to a firewall alias; a rule blocks this alias towards the internet. In addition, the firewall's ARP table provides the devices on the network.
 

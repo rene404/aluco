@@ -61,7 +61,7 @@ From 0.12.0 on, Aluco writes to the firewall only with `ALUCO_FIREWALL_WRITE=tru
 2. Check the quarantine alias in OPNsense (*Firewall → Diagnostics → Aliases*). It should contain only entries you added yourself. Older versions could leave an address behind after a failed or repeated disconnect. If no device is shown as disconnected with such an address, remove the entry in OPNsense, also under *Firewall → Aliases*: it may be stored there twice.
 3. Update.
 
-If you have already updated: set `ALUCO_FIREWALL_WRITE=true`, release the devices, and check the alias in the same way. Removing the `OPNSENSE_*` settings does not lift a block, neither before nor after the update.
+If you have already updated: set `ALUCO_FIREWALL_WRITE=true` in `.env`, run `docker compose up -d aluco aluco-web`, release the devices, and check the alias in the same way. Removing the `OPNSENSE_*` settings does not lift a block, neither before nor after the update.
 
 ## Disk space
 

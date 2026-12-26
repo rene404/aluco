@@ -15,7 +15,7 @@ Only the latest release (see [CHANGELOG.md](CHANGELOG.md)); fixes land in `devel
 
 ## Known issues in 0.9.0 to 0.11.0
 
-Points 1 to 5 are fixed in 0.12.0, point 6 in 0.10.0. The fixes for blocks were tested only with a simulated firewall. For point 2, one limit remains: after a timeout of the firewall, an address can in rare cases still stay blocked without a record (see [docs/opnsense.md](docs/opnsense.md#known-limit-late-entries-after-a-timeout)). Older versions have further issues, see below.
+Points 1 to 5 and 7 are fixed in 0.12.0, point 6 in 0.10.0. The fixes for blocks were tested only with a simulated firewall. For point 2, one limit remains: after a timeout of the firewall, an address can in rare cases still stay blocked without a record (see [docs/opnsense.md](docs/opnsense.md#known-limit-late-entries-after-a-timeout)). Older versions have further issues, see below.
 
 1. **`ALUCO_EXCLUDE_NETS` has no effect in the Docker installation.** `compose.yaml` does not pass the setting to the container. Networks you excluded in `.env` are still monitored, without a message.
 2. **A firewall block can hit another device.** A block applies to an IP address. If the address changes hands, the new device can be cut off from the internet, in some cases without a report. A failed or interrupted disconnect can leave an address blocked that Aluco has no record of. This only concerns blocks that were set without the button in the dashboard (see 5), for example by a direct request to the server.
@@ -23,9 +23,11 @@ Points 1 to 5 are fixed in 0.12.0, point 6 in 0.10.0. The fixes for blocks were 
 4. **Lowering the trust level does not cover stored incidents.** After you set a device to `guest`, its earlier incidents can still be shown or pushed. After you change it from `known` to `iot`, earlier incidents from the laptop agent can also still be sent to the AI.
 5. **The Disconnect button in the dashboard does nothing.** The server refuses the request because the button does not send the confirmation, and the dashboard shows no message. The device stays online. If you tried to cut a device off with it, assume that it still has internet access. Older versions are affected as well.
 6. **0.9.0 installs AdGuard Home v1.0.1**, which can be crashed easily ([GHSA-8xv2-p3c9-j63f](https://github.com/AdguardTeam/golibs/security/advisories/GHSA-8xv2-p3c9-j63f)). Fixed in 0.10.0.
+7. **The dashboard can be made slow or unavailable without logging in** ([CVE-2026-149228](https://github.com/Kludex/python-multipart/security/advisories/GHSA-qj86-fwff-p8c8) in python-multipart, medium). This concerns anyone who can reach the dashboard; only its availability is affected, no data is exposed. Older versions are affected as well.
 
 **Until you update:**
 
+- Make the dashboard reachable only for devices you trust.
 - Do not run company devices in the monitored network, even if you excluded their network with `ALUCO_EXCLUDE_NETS`.
 - Do not rely on Aluco to disconnect a device; block it in your router or firewall instead. If the dashboard shows a device as disconnected anyway, release it, and check the alias, as described in [docs/operations.md](docs/operations.md#before-updating-from-0110-or-earlier). Then remove the `OPNSENSE_*` settings if you do not need the ARP table, and run `docker compose up -d`. **Removing the settings alone does not lift any block.**
 
