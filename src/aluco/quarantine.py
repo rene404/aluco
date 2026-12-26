@@ -42,6 +42,10 @@ MAX_WAIT = timedelta(minutes=2)
 # Ließ sich ein Eintrag nicht zurücknehmen, wartet der Abgleich nur noch so lange. Ganz ohne
 # Abstand könnte ein verspätet wirkendes Eintragen dem aufgeräumten Vermerk folgen.
 RETRY_GRACE = timedelta(minutes=1)
+# So lange führt der Abgleich nach einem unklaren Fehlschlag nicht erneut nach. Sonst begänne die
+# Wartezeit bei kurzem Laufabstand ständig neu, und niemand käme zum Freigeben. Kürzer als der
+# übliche Laufabstand von fünf Minuten: Dort fällt kein Versuch aus.
+FOLLOW_PAUSE = timedelta(minutes=4)
 _IN_PROGRESS = (BlockState.PENDING, BlockState.MOVING)
 
 
@@ -358,16 +362,20 @@ def _undo(
 
 
 def release(store: Any, blocker: Blocker, mac: str, now: datetime | None = None) -> None:
-    """Freigeben: Firewall-Eintrag entfernen, nachprüfen, dann Vermerk löschen."""
-    now = now or utcnow()
+    """Freigeben: Firewall-Eintrag entfernen, nachprüfen, dann Vermerk löschen.
+
+    Einen unfertigen Vermerk übernimmt es vorher, damit Abgleich und zweites Freigeben warten.
+    Scheitert es, gibt es ihn nach der kurzen Wartezeit wieder frei.
+    """
+    now, started = now or utcnow(), monotonic()
     block = store.block(mac)
     if block is None:
         raise QuarantineError(_("Gerät ist nicht getrennt"))
-    ip, at = str(block["ip"]), block["blocked_at"]
     device = store.device(mac)
     label = device.label if device else mac
     if block["state"] in _IN_PROGRESS:
-        if now - at < PENDING_GRACE or not store.swap_block(block, {**block, "blocked_at": now}):
+        expired = now - block["blocked_at"] >= PENDING_GRACE
+        if not expired or not store.swap_block(block, {**block, "blocked_at": now}):
             raise QuarantineError(
                 _(
                     "{label} wird gerade getrennt oder aufgeräumt – in einigen Minuten erneut "
@@ -375,7 +383,23 @@ def release(store: Any, blocker: Blocker, mac: str, now: datetime | None = None)
                     label=label,
                 )
             )
-        at = now
+        block = {**block, "blocked_at": now}
+    try:
+        _release(store, blocker, block, label, now)
+    except Exception:
+        if block["state"] in _IN_PROGRESS:
+            expires = now + timedelta(seconds=monotonic() - started) - PENDING_GRACE + RETRY_GRACE
+            try:  # ändert nichts, wenn inzwischen ein anderer Ablauf übernommen hat
+                store.swap_block(block, {**block, "blocked_at": expires})
+            except Exception:  # der ursprüngliche Fehler zählt, die Übernahme verfällt von selbst
+                log.exception("Wartezeit der Sperre von %s ließ sich nicht verkürzen", block["ip"])
+        raise
+
+
+def _release(
+    store: Any, blocker: Blocker, block: dict[str, Any], label: str, now: datetime
+) -> None:
+    mac, ip = block["device_mac"], str(block["ip"])
     # Nach einem unterbrochenen Adresswechsel stehen zwei eigene Adressen im Alias.
     addresses = [ip]
     if block["other_ip"] and block["other_origin"] is BlockOrigin.ALUCO:
@@ -391,7 +415,7 @@ def release(store: Any, blocker: Blocker, mac: str, now: datetime | None = None)
             )
         )
     with store.transaction():
-        if not store.delete_block(mac, ip, at, block["other_ip"]):
+        if not store.delete_block(mac, ip, block["blocked_at"], block["other_ip"]):
             raise QuarantineError(
                 _(
                     "Die Sperre von {label} hat sich währenddessen geändert – Seite neu laden",
@@ -446,7 +470,9 @@ def resync(
     - Hat das gesperrte Gerät eine neue Adresse, wird die Sperre nachgeführt – nur bei eigener
       Sperre und wenn das Gerät auch jetzt getrennt werden dürfte (``disconnect_refusal``).
       Bis die alte Adresse nachweislich entfernt ist, nennt der Vermerk beide. Bleibt eine
-      zurück, entfernt Aluco sie im nächsten Lauf, bevor die Sperre erneut folgt.
+      zurück, entfernt Aluco sie im nächsten Lauf, bevor die Sperre erneut folgt. Scheitert das
+      Eintragen unklar, setzt nur das Nachführen einige Minuten aus (``FOLLOW_PAUSE``); die alte
+      Adresse bleibt gesperrt, und alle anderen Prüfungen laufen weiter.
     - Liegt die gesperrte Adresse in einem ausgenommenen Netz (``exclude_nets``), ist der Inhaber
       laut Datenbank veraltet. Dann zählt nur ``online_excluded``: gesperrte Adresse → MAC-Adressen,
       die in diesem Lauf damit online waren. Ist es nachweislich nur ein anderes Gerät, gilt
@@ -477,6 +503,15 @@ def resync(
     def clock() -> datetime:
         """Jetzt – ein langer Lauf übernähme Vermerke sonst mit einer veralteten Zeit."""
         return now + timedelta(seconds=monotonic() - started)
+
+    def paused(mac: str, block: dict[str, Any]) -> bool:
+        """Ist das Nachführen dieser Sperre gerade erst unklar gescheitert?"""
+        try:
+            failed = datetime.fromisoformat(reported[_pause_key(mac)])
+            # Eine Sperre, die erst danach entstand, betrifft das nicht.
+            return block["blocked_at"] <= failed <= clock() < failed + FOLLOW_PAUSE
+        except (KeyError, TypeError, ValueError):
+            return False
 
     def flag(mac: str, label: str, ip: str, kind: str, detail: str = "", key: str = "") -> None:
         key = key or mac
@@ -651,7 +686,16 @@ def resync(
         if block["origin"] is not BlockOrigin.ALUCO or refusal:
             flag(mac, label, ip, "block_conflict", refusal or "")
             return
-        outcome = _follow(store, blocker, block, device.ip, clock())
+        if paused(mac, block):
+            if reported.get(mac) == "follow_failed":  # nicht noch einmal melden
+                current[mac] = reported[mac]
+            return
+
+        def unsure(failed: datetime) -> None:
+            current[_pause_key(mac)] = failed.isoformat()
+
+        current.pop(_pause_key(mac), None)
+        outcome = _follow(store, blocker, block, device.ip, clock(), unsure)
         if outcome == "failed":
             flag(mac, label, ip, "follow_failed", device.ip)
         elif outcome == "lost":
@@ -662,6 +706,9 @@ def resync(
             if outcome == "stuck":
                 flag(mac, label, ip, "move_unfinished", urgent_for(ip, mac), _other_key(mac))
 
+    for mac, block in blocks.items():  # gilt weiter, egal wie die Prüfung in diesem Lauf endet
+        if paused(mac, block):
+            current[_pause_key(mac)] = reported[_pause_key(mac)]
     checked: set[str] = set()
     try:
         for mac, block in blocks.items():
@@ -684,6 +731,11 @@ def _other_key(mac: str) -> str:
     return f"{mac}/other"
 
 
+def _pause_key(mac: str) -> str:
+    """Kein Meldestand, sondern der Zeitpunkt des letzten unklaren Fehlschlags beim Nachführen."""
+    return f"{mac}/pause"
+
+
 def _remove_other(
     store: Any, blocker: Blocker, block: dict[str, Any], at: datetime
 ) -> dict[str, Any] | None:
@@ -704,7 +756,14 @@ def _remove_other(
     return after if store.swap_block(claimed, after) else None
 
 
-def _follow(store: Any, blocker: Blocker, block: dict[str, Any], new: str, at: datetime) -> str:
+def _follow(
+    store: Any,
+    blocker: Blocker,
+    block: dict[str, Any],
+    new: str,
+    at: datetime,
+    on_unsure: Callable[[datetime], None],
+) -> str:
     """Sperre auf die neue Adresse des Geräts übertragen.
 
     Reihenfolge: neue Adresse vermerken, sperren, im Vermerk tauschen, alte entfernen. Bricht
@@ -715,6 +774,9 @@ def _follow(store: Any, blocker: Blocker, block: dict[str, Any], new: str, at: d
     Hält das Gerät die neue Adresse währenddessen nicht mehr (zweiter Runner) oder darf es nicht
     mehr getrennt werden (im Dashboard umgestuft), bleibt es bei der alten: ``skipped``, der
     nächste Lauf prüft neu. ``lost``: Die neue ließ sich dabei nicht mehr entfernen.
+
+    ``on_unsure`` erfährt den Zeitpunkt, wenn die neue Adresse nach einem Fehlschlag noch wirken
+    kann.
     """
     started, old, mac = monotonic(), block["ip"], block["device_mac"]
 
@@ -745,6 +807,7 @@ def _follow(store: Any, blocker: Blocker, block: dict[str, Any], new: str, at: d
                 now = at + timedelta(seconds=monotonic() - started)
                 expires = now - PENDING_GRACE + RETRY_GRACE
                 after.update(state=BlockState.MOVING, blocked_at=expires)
+                on_unsure(now)
         store.swap_block(moving, after)
         return gone
 
@@ -802,6 +865,8 @@ def _remove(blocker: Blocker, ip: str, unsure: bool = False) -> bool:
     Adresse vor dem Entfernen schon wirksam gesperrt war. Fehlt sie oder ist sie nur
     gespeichert, sieht ein späterer Lauf noch einmal nach."""
     try:
+        # Zuerst ``blocked``, dann ``listed``. Umgekehrt könnte der Eintrag dazwischen wirksam
+        # werden: Er fehlte in ``listed``, gälte als erledigt und bliebe ohne Vermerk stehen.
         final = not unsure or ip in blocker.blocked()
         if ip not in blocker.listed():
             return final
@@ -886,8 +951,8 @@ def _report(store: Any, mac: str, label: str, ip: str, kind: str, other: str, no
     elif kind == "follow_failed":
         title = _("{label}: Sperre ließ sich nicht nachführen", label=label)
         detail = _(
-            "Das Gerät hat jetzt IP {other}, gesperrt ist weiter IP {ip}. Aluco versucht es im "
-            "nächsten Lauf erneut.",
+            "Das Gerät hat jetzt IP {other}, gesperrt ist weiter IP {ip}. Aluco versucht es in "
+            "einem der nächsten Läufe erneut.",
             ip=ip,
             other=other,
         )

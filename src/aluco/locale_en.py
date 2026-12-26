@@ -562,9 +562,9 @@ EN: dict[str, str] = {
         "IP {ip} may also still be in the quarantine alias after an address change."
     ),
     "{label}: Sperre ließ sich nicht nachführen": "{label}: block could not follow the device",
-    "Das Gerät hat jetzt IP {other}, gesperrt ist weiter IP {ip}. Aluco versucht es im nächsten Lauf erneut.": (
+    "Das Gerät hat jetzt IP {other}, gesperrt ist weiter IP {ip}. Aluco versucht es in einem der nächsten Läufe erneut.": (
         "The device now has IP {other}, but IP {ip} is still the blocked one. Aluco tries again "
-        "on the next run."
+        "on one of the next runs."
     ),
     "{label}: zweite Adresse noch gesperrt": "{label}: second address still blocked",
     "IP {ip} steht nach einem Adresswechsel noch im Quarantäne-Alias. Aluco versucht im nächsten Lauf erneut, sie zu entfernen.": (
