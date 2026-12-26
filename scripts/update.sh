@@ -2,8 +2,10 @@
 # Aluco aktualisieren: sichern → neuen Stand holen → Images ziehen/bauen → neu starten → prüfen.
 #   scripts/update.sh            neuester Release-Stand von main
 #   scripts/update.sh v0.2.0     bestimmte Version (Tag)
-# Bei Problemen zurück: git checkout <vorheriger Tag> && docker compose up -d --build
-#                       bzw. scripts/restore.sh backups/<letzte Sicherung>
+# Bei Problemen zurück (Reihenfolge wichtig, siehe docs/operations.md):
+#   Geräte freigeben, dann
+#   git checkout <vorheriger Tag> && docker compose build aluco
+#   scripts/restore.sh backups/<Sicherung von vor dem Update>
 set -euo pipefail
 
 cd "$(dirname "$0")/.."

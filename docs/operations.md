@@ -49,7 +49,21 @@ scripts/update.sh v0.2.0    # specific version
 
 Procedure: **backup → `git` to the new state → pull/build images → restart → dashboard health check**. Aborts if the repo has local changes. If HTTPS (Caddy) is running, it stays active.
 
-Going back if there are problems: `git checkout <previous version> && docker compose up -d --build` or `scripts/restore.sh <latest backup>`.
+### Going back to the previous version
+
+An older version refuses a database that a newer one has already converted, and `scripts/restore.sh` restores the data but does not change the version. So you need both, in this order (example: from 0.12.0 back to 0.11.0):
+
+1. Release all disconnected devices in the dashboard (in 0.12.0 this needs `ALUCO_FIREWALL_WRITE=true`).
+2. Switch the version, build it, and restore the backup made **before** the update:
+   ```sh
+   git checkout v0.11.0
+   docker compose build aluco
+   scripts/restore.sh backups/aluco-<time before the update>.tar.gz
+   ```
+3. Check with `docker compose ps` that `aluco` and `aluco-web` are running and do not restart.
+4. Devices that were disconnected when the backup was made are shown as disconnected again, although they are no longer blocked. Release them once more.
+
+Everything Aluco stored after the backup is missing afterwards, and `.env` is the one from the backup. The newer state stays in `data.vor-restore-<time>` and `.env.vor-restore-<time>`.
 
 ### Before updating from 0.11.0 or earlier
 
