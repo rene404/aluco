@@ -136,13 +136,18 @@ def test_failed_block_keeps_the_old_address_and_is_retried(store: Store, refused
     assert before is not None
     firewall.before_block = _raise(AdapterError("Fehler", auth=refused))
     assert len(resync(store, firewall, now=T0 + MINUTE).warnings) == 1
-    # Ohne klare Ablehnung kann der Eintrag noch kommen: Der Vermerk nennt die neue Adresse.
-    second = {} if refused else {"other_ip": IP_B, "other_origin": BlockOrigin.ALUCO}
-    assert store.block(MAC_A) == {**before, **second} and firewall.ips == {IP_A}
-    assert resync(store, firewall, now=T0 + 2 * MINUTE).warnings == []
+    # Ohne klare Ablehnung kann der Eintrag noch kommen: Der Vermerk nennt die neue Adresse
+    # und bleibt unfertig.
+    if refused:
+        assert store.block(MAC_A) == before
+    else:
+        assert _addresses(store) == (IP_A, IP_B, "moving")
+    assert firewall.ips == {IP_A}
+    assert resync(store, firewall, now=T0 + 3 * MINUTE).warnings == []
+    assert firewall.calls.count(("block", IP_B)) == 2  # noch einmal versucht
     assert _events(store, "follow_failed") == 1
     firewall.before_block = lambda: None
-    assert resync(store, firewall, now=T0 + 3 * MINUTE).moved and firewall.ips == {IP_B}
+    assert resync(store, firewall, now=T0 + 5 * MINUTE).moved and firewall.ips == {IP_B}
 
 
 def test_timeout_with_effect_keeps_the_new_address_recorded(store: Store) -> None:
@@ -155,9 +160,9 @@ def test_timeout_with_effect_keeps_the_new_address_recorded(store: Store) -> Non
     firewall.after_block = timeout
     resync(store, firewall, now=T0 + MINUTE)
     assert firewall.ips == {IP_A, IP_B}
-    assert _addresses(store) == (IP_A, IP_B, "active")
+    assert _addresses(store) == (IP_A, IP_B, "moving")
     firewall.down, firewall.after_block = False, lambda: None
-    resync(store, firewall, now=T0 + 2 * MINUTE)
+    resync(store, firewall, now=T0 + 3 * MINUTE)
     assert firewall.ips == {IP_B} and _addresses(store) == (IP_B, None, "active")
 
 
@@ -565,11 +570,11 @@ def test_follow_failure_is_reported_once_across_a_stuck_run(store: Store) -> Non
         raise AdapterError("Zeitüberschreitung")
 
     firewall.after_block = effect_then_down
-    for minute in (1, 2):
+    for minute in (1, 3):
         resync(store, firewall, now=T0 + minute * MINUTE)
     firewall.before_unblock = lambda: None
     firewall.before_block = _raise(AdapterError("Zeitüberschreitung"))
-    resync(store, firewall, now=T0 + 3 * MINUTE)
+    resync(store, firewall, now=T0 + 5 * MINUTE)
     assert _events(store, "follow_failed") == 1
 
 

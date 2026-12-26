@@ -739,6 +739,12 @@ def _follow(store: Any, blocker: Blocker, block: dict[str, Any], new: str, at: d
         after, gone = dict(block), not called or _remove(blocker, new, unsure)
         if not gone:
             after.update(other_ip=new, other_origin=BlockOrigin.ALUCO)
+            if unsure:
+                # Die neue Adresse kann noch wirken. Als unfertiger Vermerk warten Freigeben und
+                # Abgleich so lange wie nach einem gescheiterten Trennen (``_undo``).
+                now = at + timedelta(seconds=monotonic() - started)
+                expires = now - PENDING_GRACE + RETRY_GRACE
+                after.update(state=BlockState.MOVING, blocked_at=expires)
         store.swap_block(moving, after)
         return gone
 
@@ -791,13 +797,16 @@ def _may_follow(error: Exception) -> bool:
 def _remove(blocker: Blocker, ip: str, unsure: bool = False) -> bool:
     """Adresse aus dem Alias nehmen und nachprüfen. False: steht (vielleicht) noch drin.
 
-    ``unsure``: Das Eintragen ist gerade gescheitert und wirkt vielleicht erst noch. Dass die
-    Adresse jetzt fehlt, beweist dann nichts; ein späterer Lauf sieht noch einmal nach."""
+    ``unsure``: Das Eintragen ist gerade gescheitert und wirkt vielleicht erst noch. Die
+    Firewall speichert zuerst und sperrt danach. Darum ist es nur abgeschlossen, wenn die
+    Adresse vor dem Entfernen schon wirksam gesperrt war. Fehlt sie oder ist sie nur
+    gespeichert, sieht ein späterer Lauf noch einmal nach."""
     try:
+        final = not unsure or ip in blocker.blocked()
         if ip not in blocker.listed():
-            return not unsure
+            return final
         blocker.unblock(ip)
-        return ip not in blocker.listed()
+        return final and ip not in blocker.listed()
     except AdapterError as e:
         log.warning("Sperre %s ließ sich nicht entfernen: %s", ip, e)
         return False
