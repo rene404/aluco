@@ -130,19 +130,30 @@ def test_release_that_frees_only_one_address_is_no_success(store: Store) -> None
 
 
 @pytest.mark.parametrize("refused", [False, True], ids=["zeitüberschreitung", "abgelehnt"])
-def test_failed_block_keeps_the_old_address_and_is_retried(store: Store, refused: bool) -> None:
+def test_failed_block_keeps_the_old_address_and_is_retried(
+    store: Store, refused: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    Clock(monkeypatch)  # steht still, damit sich der ganze Vermerk vergleichen lässt
     _moved(store, firewall := Firewall())
     before = store.block(MAC_A)
     assert before is not None
     firewall.before_block = _raise(AdapterError("Fehler", auth=refused))
     assert len(resync(store, firewall, now=T0 + MINUTE).warnings) == 1
-    # Ohne klare Ablehnung kann der Eintrag noch kommen: Der Vermerk nennt die neue Adresse.
-    second = {} if refused else {"other_ip": IP_B, "other_origin": BlockOrigin.ALUCO}
-    assert store.block(MAC_A) == {**before, **second} and firewall.ips == {IP_A}
-    assert resync(store, firewall, now=T0 + 2 * MINUTE).warnings == []
+    # Ohne klare Ablehnung kann der Eintrag noch kommen: Der Vermerk nennt die neue Adresse
+    # und bleibt unfertig.
+    unfinished = {
+        "other_ip": IP_B,
+        "other_origin": BlockOrigin.ALUCO,
+        "state": BlockState.MOVING,
+        "blocked_at": T0 + MINUTE - 4 * MINUTE,  # von den fünf Minuten bleibt eine
+    }
+    assert store.block(MAC_A) == {**before, **({} if refused else unfinished)}
+    assert firewall.ips == {IP_A}
+    assert resync(store, firewall, now=T0 + 5 * MINUTE).warnings == []
+    assert firewall.calls.count(("block", IP_B)) == 2  # noch einmal versucht
     assert _events(store, "follow_failed") == 1
     firewall.before_block = lambda: None
-    assert resync(store, firewall, now=T0 + 3 * MINUTE).moved and firewall.ips == {IP_B}
+    assert resync(store, firewall, now=T0 + 9 * MINUTE).moved and firewall.ips == {IP_B}
 
 
 def test_timeout_with_effect_keeps_the_new_address_recorded(store: Store) -> None:
@@ -155,9 +166,9 @@ def test_timeout_with_effect_keeps_the_new_address_recorded(store: Store) -> Non
     firewall.after_block = timeout
     resync(store, firewall, now=T0 + MINUTE)
     assert firewall.ips == {IP_A, IP_B}
-    assert _addresses(store) == (IP_A, IP_B, "active")
+    assert _addresses(store) == (IP_A, IP_B, "moving")
     firewall.down, firewall.after_block = False, lambda: None
-    resync(store, firewall, now=T0 + 2 * MINUTE)
+    resync(store, firewall, now=T0 + 6 * MINUTE)
     assert firewall.ips == {IP_B} and _addresses(store) == (IP_B, None, "active")
 
 
@@ -565,11 +576,12 @@ def test_follow_failure_is_reported_once_across_a_stuck_run(store: Store) -> Non
         raise AdapterError("Zeitüberschreitung")
 
     firewall.after_block = effect_then_down
-    for minute in (1, 2):
+    for minute in (1, 3):
         resync(store, firewall, now=T0 + minute * MINUTE)
     firewall.before_unblock = lambda: None
     firewall.before_block = _raise(AdapterError("Zeitüberschreitung"))
-    resync(store, firewall, now=T0 + 3 * MINUTE)
+    resync(store, firewall, now=T0 + 6 * MINUTE)
+    assert firewall.calls.count(("block", IP_B)) == 2  # wirklich noch einmal versucht
     assert _events(store, "follow_failed") == 1
 
 
@@ -876,6 +888,44 @@ def test_move_gives_up_before_its_record_expires(
     slow = Slow(*firewall.ips)
     assert len(resync(store, slow, now=T0 + MINUTE).warnings) == 1
     assert ("block", IP_B) not in slow.calls and store.block(MAC_A) == before
+
+
+def test_waiting_time_starts_when_the_move_has_failed(
+    store: Store, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Nicht, als er begann: Bis zum Ende kann schon mehr als die Wartezeit vergangen sein."""
+    _moved(store, firewall := Firewall())
+    clock = Clock(monkeypatch)
+
+    def slow() -> None:
+        clock.wait(1.5)
+        raise AdapterError("Zeitüberschreitung")
+
+    firewall.before_block = slow
+    resync(store, firewall, now=T0 + MINUTE)  # endet bei 2,5 Minuten
+    with pytest.raises(QuarantineError, match="erneut"):
+        release(store, firewall, MAC_A, now=T0 + 3 * MINUTE)
+    release(store, firewall, MAC_A, now=T0 + 3.5 * MINUTE)
+    assert store.block(MAC_A) is None
+
+
+def test_refused_move_that_cannot_be_checked_is_not_unfinished(store: Store) -> None:
+    """Eine abgelehnte Anmeldung wirkt nicht nach: Freigeben prüft selbst und wartet nicht."""
+    _moved(store, firewall := Firewall())
+    before = store.block(MAC_A)
+    assert before is not None
+
+    def refused() -> None:
+        firewall.down = True
+        raise AdapterError("Zugriff verweigert", auth=True)
+
+    firewall.before_block = refused
+    resync(store, firewall, now=T0 + MINUTE)
+    second = {"other_ip": IP_B, "other_origin": BlockOrigin.ALUCO}
+    assert store.block(MAC_A) == {**before, **second}
+    firewall.down = False
+    release(store, firewall, MAC_A, now=T0 + MINUTE)
+    assert firewall.ips == set() and store.block(MAC_A) is None
 
 
 def test_slow_run_claims_with_the_current_time(
