@@ -11,7 +11,8 @@ Bewusst vorsichtig, weil ein Fehlalarm hier leicht entsteht:
 - nur bei bestätigter Adresse (sonst landen seine Anfragen womöglich bei einem anderen Gerät);
 - nur, wenn AdGuard in jeder Stunde des Zeitraums überhaupt Anfragen gesehen hat – sonst
   war eher AdGuard gestört als das Gerät still;
-- nur, wenn das Gerät im ganzen Zeitraum online war.
+- nur, wenn das Gerät im ganzen Zeitraum online war und seine Adresse hielt (Anfragen von
+  davor ordnet Aluco ihm nicht zu).
 
 Fragt das Gerät wieder an, wird der Vorfall automatisch erledigt.
 """
@@ -96,6 +97,8 @@ def check(store: Store, now: datetime, window: timedelta) -> SilenceResult:
 def _silent_while_online(store: Store, device: Device, start: datetime, now: datetime) -> bool:
     if device.online is not True or not address_confirmed(device, now):
         return False
+    if device.ip_since is None or device.ip_since > start:
+        return False  # frühere Anfragen von dieser Adresse hat Aluco nicht zugeordnet
     since = store.online_since(device.mac) or device.first_seen
     return since <= start
 

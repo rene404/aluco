@@ -27,12 +27,13 @@ def _setup(
     online_at: datetime | None = None,
     last_seen: datetime = NOW,
     gap_hour: int | None = None,
+    ip_since: datetime | None = T0,
 ) -> None:
     """Gerät A, online und mit DNS-Verlauf; Gerät B fragt in jeder Stunde an."""
     store.save_device(
         Device(
             mac=MAC_A, first_seen=T0, last_seen=last_seen, ip=IP_A, name="Laptop",
-            trust=trust, online=True,
+            trust=trust, online=True, ip_since=ip_since,
         )
     )  # fmt: skip
     store.save_device(
@@ -132,6 +133,20 @@ def test_device_with_unconfirmed_address(store: Store) -> None:
     """Zuletzt vor Stunden gesehen: Seine Anfragen könnten bei einem anderen Gerät landen."""
     _setup(store, last_seen=NOW - timedelta(hours=3))
     assert dns_silence.check(store, NOW, WINDOW).opened == []
+
+
+@pytest.mark.parametrize("ip_since", [None, START + timedelta(minutes=1)], ids=str)
+def test_device_that_got_its_address_within_the_window(
+    store: Store, ip_since: datetime | None
+) -> None:
+    """Ältere Anfragen von dieser Adresse ordnet Aluco nicht zu. Das ist keine Stille."""
+    _setup(store, ip_since=ip_since)
+    assert dns_silence.check(store, NOW, WINDOW).opened == []
+
+
+def test_device_that_held_its_address_since_the_start(store: Store) -> None:
+    _setup(store, ip_since=START)
+    assert len(dns_silence.check(store, NOW, WINDOW).opened) == 1
 
 
 def test_device_that_was_online_long_enough(store: Store) -> None:

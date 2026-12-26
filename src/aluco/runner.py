@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import ipaddress
 import logging
 import shutil
 import urllib.error
@@ -14,7 +13,7 @@ from typing import Any
 from aluco import dns_silence
 from aluco.adapters.base import AdapterError, DeviceSource, DnsSource
 from aluco.ai import AssessmentError, Assessor, assess_incident, may_assess
-from aluco.config import Config, FirewallSettings, Network
+from aluco.config import Config, FirewallSettings, Network, in_networks, plain_ip
 from aluco.engine import Engine, RunResult
 from aluco.health import Problem, check_sources
 from aluco.i18n import _
@@ -157,7 +156,11 @@ class Runner:
                 new_cursors[dns_source.name] = max(q.at for q in fetched).isoformat()
 
         # Ausgeschlossene Netze vor der Engine verwerfen: kein Inventar, keine DNS-Daten.
+        online_excluded: dict[str, set[str]] = {}
         if self._exclude:
+            online_excluded = self._online_at_blocked(
+                [s for s in sightings if self._excluded(s.ip)]
+            )
             sightings = [s for s in sightings if not self._excluded(s.ip)]
             queries = [q for q in queries if not self._excluded(q.client_ip)]
 
@@ -174,13 +177,21 @@ class Runner:
 
         if self._blocker is not None:
             try:
-                sync = resync(self._store, self._blocker)
+                sync = resync(
+                    self._store,
+                    self._blocker,
+                    exclude_nets=self._exclude,
+                    online_excluded=online_excluded,
+                )
                 for change in sync.moved:
                     log.info("Getrenntes Gerät mit neuer IP nachgeführt: %s", change)
                 for change in sync.released:
                     log.info("Sperre aufgehoben, Adresse neu vergeben: %s", change)
                 for title in sync.warnings:
                     log.warning("Quarantäne: %s", title)
+                if sync.failed:
+                    text = _("{n} Sperren ließen sich nicht prüfen", n=sync.failed)
+                    failed("opnsense", AdapterError(text))
                 sender = self._source_sender()
                 if (sync.warnings or sync.released) and sender is not None:
                     # Ohne Gerätenamen – Details stehen in der Chronik (auch bei MINIMAL).
@@ -237,6 +248,11 @@ class Runner:
             len(result.incidents),
             summary.notified,
         )
+        if result.queries_unproven:
+            log.info(
+                "%d DNS-Anfragen nicht zugeordnet: Wer die Adresse damals hielt, ist nicht belegt",
+                result.queries_unproven,
+            )
         return summary
 
     def _weekly_report(self, now: datetime) -> bool:
@@ -284,13 +300,25 @@ class Runner:
             log.debug("DNS-Stille nicht geprüft: Lücke in den AdGuard-Daten")
 
     def _excluded(self, ip: str | None) -> bool:
-        if not ip:
-            return False
-        try:
-            address = ipaddress.ip_address(ip)
-        except ValueError:
-            return False
-        return any(address in net for net in self._exclude)
+        return in_networks(ip, self._exclude)
+
+    def _online_at_blocked(self, dropped: list[DeviceSighting]) -> dict[str, set[str]]:
+        """Wer ist in ausgenommenen Netzen mit einer *gesperrten* Adresse online?
+
+        Nur für den Abgleich der Sperren und nur im Speicher: Diese MAC-Adressen werden weder
+        gespeichert noch protokolliert. Ohne ``online=True`` ist es nur die letzte bekannte
+        Adresse und beweist nichts.
+        """
+        if self._blocker is None or not dropped:
+            return {}
+        blocks = self._store.blocks().values()
+        wanted = {plain_ip(str(b[k])) for b in blocks for k in ("ip", "other_ip") if b[k]}
+        online: dict[str, set[str]] = {}
+        for s in dropped:
+            ip = plain_ip(s.ip)
+            if s.online is True and ip is not None and ip in wanted:
+                online.setdefault(ip, set()).add(s.mac)
+        return online
 
     def _pending_assessments(
         self,
@@ -309,7 +337,7 @@ class Runner:
                 self._store.set_ai(incident.id, AiState.SKIPPED)
                 continue
             device = self._store.device(incident.device_mac) if incident.device_mac else None
-            if not may_assess(device):
+            if not may_assess(device, incident.rule):
                 # Seit dem Vormerken herabgestuft oder nie freigegeben: endgültig abhaken,
                 # sonst verbraucht der Eintrag in jedem Lauf das Kontingent.
                 self._store.set_ai(incident.id, AiState.SKIPPED)
@@ -431,6 +459,25 @@ def build_runner(cfg: Config, store: Store) -> Runner:
     firewall = build_firewall(cfg.firewall)
     if firewall is not None and cfg.firewall.arp:
         device_sources.append(firewall)
+    if firewall is not None and not cfg.firewall.can_write:
+        log.warning(
+            "OPNsense: nur lesen – Aluco sperrt und gibt nichts frei und gleicht keine Sperren ab "
+            "(ALUCO_FIREWALL_WRITE=true schaltet das ein)"
+        )
+    if not cfg.firewall.can_write and (blocks := store.blocks()):
+        # Ohne Abgleich bemerkt Aluco nicht, wenn ein anderes Gerät eine gesperrte IP bekommt.
+        log.error(
+            "%d Sperre(n) in der Datenbank werden nicht abgeglichen: Bekommt ein anderes Gerät "
+            "eine gesperrte IP, bleibt es ohne Meldung offline. %s setzen und die Sperren "
+            "freigeben.",
+            len(blocks),
+            "ALUCO_FIREWALL_WRITE=true"
+            if cfg.firewall.enabled
+            else "OPNSENSE_* und ALUCO_FIREWALL_WRITE=true",
+        )
+    # Sichtbar machen, ob die Einstellung ankommt – ohne die Netze selbst zu nennen.
+    if cfg.exclude_nets:
+        log.info("%d Netz(e) ausgenommen (ALUCO_EXCLUDE_NETS)", len(cfg.exclude_nets))
     if cfg.adguard_url:
         client = HttpJsonClient(cfg.adguard_url, cfg.adguard_user, cfg.adguard_password)
         dns_sources.append(AdGuardHome(client))
@@ -479,7 +526,7 @@ def build_runner(cfg: Config, store: Store) -> Runner:
         ),
         engine=Engine(store, dns_rules=dns_rules),
         disk_path=cfg.db_path.parent,
-        blocker=firewall,
+        blocker=firewall if cfg.firewall.can_write else None,
         source_alert_after=timedelta(minutes=cfg.source_alert_minutes),
         exclude_nets=cfg.exclude_nets,
         dns_silent_after=(timedelta(hours=cfg.dns_silent_hours) if cfg.dns_silent_hours else None),

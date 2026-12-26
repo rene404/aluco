@@ -93,7 +93,7 @@ root_dev=$(findmnt -no SOURCE / 2>/dev/null || true)
 if docker ps --format '{{.Names}}' | grep -qx aluco-adguardhome; then
   ok "AdGuard läuft bereits"
 elif command -v ss >/dev/null && ss -Hlnu 'sport = :53' | grep -q .; then
-  die "Port 53 ist belegt ($(ss -Hlnup 'sport = :53' | awk '{print $5}' | head -1)) – auf Ubuntu: DNSStubListener=no in /etc/systemd/resolved.conf, siehe docs/stage-0.md"
+  die "Port 53 ist belegt ($(ss -Hlnup 'sport = :53' | awk '{print $4 ($6 ? " " $6 : "")}' | head -1)) – auf Ubuntu: DNSStubListener=no in /etc/systemd/resolved.conf, siehe docs/stage-0.md"
 else
   ok "Port 53 frei"
 fi

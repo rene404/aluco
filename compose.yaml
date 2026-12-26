@@ -75,6 +75,8 @@ services:
       ALUCO_REPORT_WEEKDAY: ${ALUCO_REPORT_WEEKDAY:-so}
       ALUCO_REPORT_HOUR: ${ALUCO_REPORT_HOUR:-18}
       ALUCO_SOURCE_ALERT_MINUTES: ${ALUCO_SOURCE_ALERT_MINUTES:-30}
+      ALUCO_EXCLUDE_NETS: ${ALUCO_EXCLUDE_NETS:-}
+      ALUCO_DNS_SILENT_HOURS: ${ALUCO_DNS_SILENT_HOURS:-12}
       ALUCO_THREAT_FEEDS: ${ALUCO_THREAT_FEEDS:-}
       ALUCO_NRD_FEEDS: ${ALUCO_NRD_FEEDS:-}
       ALUCO_NRD_ALLOW: ${ALUCO_NRD_ALLOW:-}
@@ -91,6 +93,7 @@ services:
       OPNSENSE_CERT_SHA256: ${OPNSENSE_CERT_SHA256:-}
       OPNSENSE_CA_FILE: ${OPNSENSE_CA_FILE:-}
       OPNSENSE_ALIAS: ${OPNSENSE_ALIAS:-aluco_quarantine}
+      ALUCO_FIREWALL_WRITE: ${ALUCO_FIREWALL_WRITE:-false}
       OPNSENSE_ARP: ${OPNSENSE_ARP:-true}
     volumes:
       # Ordner muss dem Benutzer 10001 gehören (siehe docs/stage-0.md)
@@ -101,6 +104,7 @@ services:
 
   aluco-web:
     image: aluco:local # gleiches Image wie "aluco"; wird dort gebaut
+    pull_policy: never # nur lokal gebaut; sonst scheitert "docker compose pull"
     container_name: aluco-web
     command: ["web"]
     network_mode: host # Dashboard auf Port ALUCO_WEB_PORT (Standard 8088), nur Heimnetz/VPN
@@ -123,11 +127,13 @@ services:
       ALUCO_WEB_HOST: ${ALUCO_WEB_HOST:-0.0.0.0}
       ALUCO_WEB_TRUST_PROXY: ${ALUCO_WEB_TRUST_PROXY:-false}
       ALUCO_UI_ACCENT: ${ALUCO_UI_ACCENT:-}
+      ALUCO_EXCLUDE_NETS: ${ALUCO_EXCLUDE_NETS:-}
       ALUCO_AGENT_LEARN_HOURS: ${ALUCO_AGENT_LEARN_HOURS:-24}
       ALUCO_AGENT_PORT_ALLOW: ${ALUCO_AGENT_PORT_ALLOW:-}
       ALUCO_AGENT_TRAFFIC: ${ALUCO_AGENT_TRAFFIC:-false}
       ALUCO_AGENT_UPLOAD_MB: ${ALUCO_AGENT_UPLOAD_MB:-500}
       ALUCO_AGENT_UPLOAD_ALLOW: ${ALUCO_AGENT_UPLOAD_ALLOW:-}
+      ALUCO_AGENT_DOH_EXTRA: ${ALUCO_AGENT_DOH_EXTRA:-}
       ALUCO_AI_ENABLED: ${ALUCO_AI_ENABLED:-false}
       ALUCO_AI_MODEL: ${ALUCO_AI_MODEL:-claude-opus-5-5}
       ALUCO_AI_PROVIDER: ${ALUCO_AI_PROVIDER:-claude}
@@ -140,6 +146,7 @@ services:
       OPNSENSE_CERT_SHA256: ${OPNSENSE_CERT_SHA256:-}
       OPNSENSE_CA_FILE: ${OPNSENSE_CA_FILE:-}
       OPNSENSE_ALIAS: ${OPNSENSE_ALIAS:-aluco_quarantine}
+      ALUCO_FIREWALL_WRITE: ${ALUCO_FIREWALL_WRITE:-false}
     volumes:
       - ${ALUCO_DATA_DIR:-./data}/aluco:/data
     healthcheck:

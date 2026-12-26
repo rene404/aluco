@@ -239,7 +239,18 @@ EN: dict[str, str] = {
         "Protected list or company device – never disconnected"
     ),
     "Braucht die Firewall (Stufe 1)": "Needs the firewall (stage 1)",
+    "Schreiben in die Firewall ist aus (ALUCO_FIREWALL_WRITE)": "Writing to the firewall is off (ALUCO_FIREWALL_WRITE)",
+    "Freigeben geht nur mit ALUCO_FIREWALL_WRITE=true. Den Eintrag nicht von Hand in OPNsense entfernen – Aluco würde die Sperre weiter führen.": (
+        "Releasing needs ALUCO_FIREWALL_WRITE=true. Do not remove the entry in OPNsense by hand – "
+        "Aluco would keep the block on record."
+    ),
     "Unbekannter Status": "Unknown status",
+    "Der Vorfall ist nicht mehr offen – Seite neu laden": (
+        "The incident is no longer open – reload the page"
+    ),
+    "Die Adresse von {label} hat sich geändert – Seite neu laden": (
+        "The address of {label} has changed – reload the page"
+    ),
     "Trennen muss bestätigt werden": "Disconnecting must be confirmed",
     "Trennen fehlgeschlagen: {error}": "Disconnecting failed: {error}",
     "Vorfall nicht gefunden": "Incident not found",
@@ -336,10 +347,10 @@ EN: dict[str, str] = {
         "Old data deleted: {domains} domains and {incidents} incidents."
     ),
     ", DNS-Statistik oder Laptop-Daten": ", DNS statistics or laptop data",
-    "Aus der Zeit vor Version 0.9.0 sind noch Daten gespeichert: {domains} Domains, {incidents} Vorfälle{other}. Sie sind ausgeblendet und erscheinen wieder, wenn du das Gerät als bekannt, IoT oder Gast einstufst. Als Firmengerät eingestuft, werden sie gelöscht.": (
-        "Data from before version 0.9.0 is still stored: {domains} domains, {incidents} "
-        "incidents{other}. It is hidden and reappears if you classify the device as known, IoT "
-        "or guest. Classifying it as a company device deletes it."
+    "Zum Verhalten sind noch Daten gespeichert: {domains} Domains, {incidents} Vorfälle{other}. Sie sind ausgeblendet. Als bekannt eingestuft, erscheinen sie wieder, als IoT ohne Laptop-Daten, als Gast nur Treffer auf Bedrohungslisten. Als Firmengerät eingestuft, werden sie gelöscht.": (
+        "Behaviour data is still stored: {domains} domains, {incidents} "
+        "incidents{other}. It is hidden. Classified as known, it reappears; as IoT, without "
+        "laptop data; as guest, only threat list matches. Classifying it as a company device deletes it."
     ),
     "{label} ist schon eingestuft – Altdaten gibt es nur bei nicht eingestuften Geräten.": (
         "{label} is already classified – old data exists only for unclassified devices."
@@ -542,6 +553,86 @@ EN: dict[str, str] = {
     "IP {ip} im Quarantäne-Alias": "IP {ip} in the quarantine alias",
     "{label} wieder freigegeben": "{label} released",
     "Gerät ist nicht getrennt": "Device is not disconnected",
+    "Trennen nicht abgeschlossen": "Disconnect not completed",
+    "{n} Sperren ließen sich nicht prüfen": "{n} blocks could not be checked",
+    "Die Firewall hat zu lange gebraucht – nicht gesperrt": (
+        "The firewall took too long – not blocked"
+    ),
+    "Auch IP {ip} steht nach einem Adresswechsel vielleicht noch im Quarantäne-Alias.": (
+        "IP {ip} may also still be in the quarantine alias after an address change."
+    ),
+    "{label}: Sperre ließ sich nicht nachführen": "{label}: block could not follow the device",
+    "Das Gerät hat jetzt IP {other}, gesperrt ist weiter IP {ip}. Aluco versucht es in einem der nächsten Läufe erneut.": (
+        "The device now has IP {other}, but IP {ip} is still the blocked one. Aluco tries again "
+        "on one of the next runs."
+    ),
+    "{label}: zweite Adresse noch gesperrt": "{label}: second address still blocked",
+    "IP {ip} steht nach einem Adresswechsel noch im Quarantäne-Alias. Aluco versucht im nächsten Lauf erneut, sie zu entfernen.": (
+        "IP {ip} is still in the quarantine alias after an address change. Aluco tries to remove "
+        "it again on the next run."
+    ),
+    "Ob IP {ip} in der Firewall gesperrt ist, steht nicht fest.": (
+        "It is not certain whether IP {ip} is blocked in the firewall."
+    ),
+    "Aluco räumt das in einem der nächsten Läufe auf.": (
+        "Aluco cleans this up on one of the next runs."
+    ),
+    "{label} wird gerade getrennt oder aufgeräumt – in einigen Minuten erneut freigeben": (
+        "{label} is being disconnected or cleaned up – try to release it again in a few minutes"
+    ),
+    "Die Sperre von {label} hat sich währenddessen geändert – Seite neu laden": (
+        "The block of {label} changed in the meantime – reload the page"
+    ),
+    "Das Trennen wurde nicht abgeschlossen. IP {ip} steht weiter im Quarantäne-Alias und bleibt gesperrt. Der Eintrag stammt nicht von Aluco. Zum Aufheben dort von Hand entfernen.": (
+        "The disconnect was not completed. IP {ip} is still in the quarantine alias and stays "
+        "blocked. Aluco did not add this entry. To lift it, remove it there by hand."
+    ),
+    "{label} ist schon mit der Adresse {ip} getrennt – erst freigeben, dann neu trennen": (
+        "{label} is already disconnected with address {ip} – release it first, then disconnect again"
+    ),
+    "{label} wird gerade getrennt – in einigen Minuten erneut versuchen": (
+        "{label} is being disconnected – try again in a few minutes"
+    ),
+    "Für die Adresse {ip} besteht noch eine Sperre von {other} – erst dort freigeben": (
+        "Address {ip} still has a block recorded for {other} – release that device first"
+    ),
+    "{label}: Die Adresse {ip} liegt in einem ausgenommenen Netz (ALUCO_EXCLUDE_NETS). Dort sperrt Aluco nicht": (
+        "{label}: the address {ip} is in an excluded network (ALUCO_EXCLUDE_NETS). "
+        "Aluco does not block there"
+    ),
+    "Ausgenommenes Netz (ALUCO_EXCLUDE_NETS) – hier sperrt Aluco nicht": (
+        "Excluded network (ALUCO_EXCLUDE_NETS) – Aluco does not block here"
+    ),
+    "{label}: Sperre in einem ausgenommenen Netz": "{label}: block in an excluded network",
+    "IP {ip} liegt in einem Netz aus ALUCO_EXCLUDE_NETS. Aluco hebt die Sperre nur auf, wenn nachweislich ein anderes Gerät mit der Adresse online ist. Soll sie weg, in Aluco freigeben.": (
+        "IP {ip} is in a network from ALUCO_EXCLUDE_NETS. Aluco lifts the block only if another "
+        "device is proven to be online with this address. To remove it, release it in Aluco."
+    ),
+    "{label} hat die Adresse {ip} währenddessen abgegeben – nicht getrennt": (
+        "{label} gave up the address {ip} in the meantime – not disconnected"
+    ),
+    "IP {ip} ist vielleicht noch gesperrt. Aluco räumt in einem der nächsten Läufe auf.": (
+        "IP {ip} may still be blocked. Aluco cleans this up in one of the next runs."
+    ),
+    "Die Datenbank ist gerade belegt – bitte in einigen Minuten erneut versuchen.": (
+        "The database is busy – please try again in a few minutes."
+    ),
+    "Die Sperre von {label} wurde währenddessen aufgehoben – nicht getrennt": (
+        "The block of {label} was lifted in the meantime – not disconnected"
+    ),
+    "IP {ip} steht nach dem Entfernen noch im Quarantäne-Alias": (
+        "IP {ip} is still in the quarantine alias after removing it"
+    ),
+    "{label}: Trennen abgebrochen": "{label}: disconnect cancelled",
+    "Das Trennen wurde nicht abgeschlossen. Aluco hat den Vermerk zu IP {ip} entfernt, das Gerät gilt nicht als getrennt. Bei Bedarf erneut trennen.": (
+        "The disconnect was not completed. Aluco removed its record for IP {ip}, the device "
+        "does not count as disconnected. Disconnect it again if needed."
+    ),
+    "{label}: Trennen nicht abgeschlossen": "{label}: disconnect not completed",
+    "IP {ip} steht vielleicht noch im Quarantäne-Alias und ließ sich nicht entfernen. Aluco versucht es in einigen Minuten erneut.": (
+        "IP {ip} may still be in the quarantine alias and could not be removed. Aluco tries "
+        "again in a few minutes."
+    ),
     "Gerät nicht im Inventar – Trennen nicht möglich": "Device not in inventory – cannot disconnect",
     "Vorfall ohne Gerät kann nicht getrennt werden": "An incident without a device cannot be disconnected",
     "{label} ist geschützt (Schutzliste oder Firmengerät) und wird nie getrennt": (

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -27,9 +27,9 @@ from aluco.model import (
     Severity,
     TrustLevel,
 )
-from aluco.policy import DNS_TRUST, NO_BEHAVIOUR
+from aluco.policy import AI_TRUST, DNS_TRUST, RELEASED_RULES
 
-SCHEMA_VERSION = 13
+SCHEMA_VERSION = 15
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS devices (
@@ -279,10 +279,24 @@ ALTER TABLE devices ADD COLUMN last_ip_at TEXT;
 CREATE INDEX IF NOT EXISTS devices_last_ip ON devices(last_ip) WHERE last_ip IS NOT NULL;
 """
 
+# v14: Während eine Sperre ihrem Gerät auf eine neue Adresse folgt, stehen zwei Adressen im
+# Alias. ``other_ip`` ist die zweite, bis sie nachweislich entfernt ist. Nur neue Spalten.
+_SCHEMA_V14 = """
+ALTER TABLE blocks ADD COLUMN other_ip TEXT;
+ALTER TABLE blocks ADD COLUMN other_origin TEXT;
+"""
+
+# v15: Seit wann ein Gerät seine Adresse ohne Unterbrechung hält. Ältere DNS-Anfragen gehören
+# ihm nicht. Bestehende Geräte: ab der letzten Sichtung, davor ist nichts belegt.
+_SCHEMA_V15 = """
+ALTER TABLE devices ADD COLUMN ip_since TEXT;
+UPDATE devices SET ip_since = last_seen WHERE ip IS NOT NULL AND online IS NOT 0;
+"""
+
 _MIGRATIONS = {
     1: _SCHEMA, 2: _SCHEMA_V2, 3: _SCHEMA_V3, 4: _SCHEMA_V4, 5: _SCHEMA_V5, 6: _SCHEMA_V6,
     7: _SCHEMA_V7, 8: _SCHEMA_V8, 9: _SCHEMA_V9, 10: _SCHEMA_V10, 11: _SCHEMA_V11,
-    12: _SCHEMA_V12, 13: _SCHEMA_V13,
+    12: _SCHEMA_V12, 13: _SCHEMA_V13, 14: _SCHEMA_V14, 15: _SCHEMA_V15,
 }  # fmt: skip
 
 
@@ -304,32 +318,56 @@ def _dt(value: str) -> datetime:
     return datetime.fromisoformat(value)
 
 
-# Verteidigung in der Tiefe (#112): Verhaltens-Vorfälle von Firmengeräten nie ausliefern,
-# auch wenn beim Umstellen etwas übrig geblieben wäre. Nur feste Regelnamen, keine Eingaben.
-_BEHAVIOUR_LIST = ",".join(f"'{r}'" for r in sorted(BEHAVIOUR_RULES))
-_NO_BEHAVIOUR_LIST = ",".join(f"'{t.value}'" for t in sorted(NO_BEHAVIOUR))
-# Firmengeräte (#112) und nicht eingestufte Geräte: Verhaltens-Vorfälle nie anzeigen.
-_HIDE_COMPANY_BEHAVIOUR = f"NOT (rule IN ({_BEHAVIOUR_LIST}) AND device_mac IN (SELECT mac FROM devices WHERE trust IN ({_NO_BEHAVIOUR_LIST})))"  # noqa: E501, S608
+# Vorfälle zu Verhalten nur ausliefern, solange die heutige Einstufung des Geräts sie freigibt
+# (``policy.may_use``) – auch wenn sie davor gespeichert wurden (#112, Herabstufung, Altdaten).
+# Nur feste Regel- und Stufennamen, keine Eingaben. In jeder Abfrage heißt die Tabelle
+# ``incidents``, damit der Verweis auf das Gerät eindeutig ist.
+def _sql_list(values: Iterable[str]) -> str:
+    return ",".join(f"'{v}'" for v in sorted(values)) or "NULL"
+
+
+_BEHAVIOUR_LIST = _sql_list(BEHAVIOUR_RULES)
+_RELEASED = " OR ".join(
+    f"(d.trust = '{trust.value}' AND incidents.rule IN ({_sql_list(rules)}))"
+    for trust, rules in RELEASED_RULES.items()
+    if rules
+)
+_VISIBLE = f"""(incidents.rule NOT IN ({_BEHAVIOUR_LIST}) OR EXISTS (
+    SELECT 1 FROM devices d WHERE d.mac = incidents.device_mac AND ({_RELEASED})
+))"""  # noqa: S608
+# KI-Bewertungen nur zu sichtbaren Vorfällen, und nur solange das Gerät für die KI freigegeben
+# ist: Der Text kann andere Vorfälle des Geräts erwähnen.
+_VISIBLE_ASSESSMENT = f"""incident_id IN (
+    SELECT id FROM incidents WHERE {_VISIBLE} AND (device_mac IS NULL OR device_mac IN (
+        SELECT mac FROM devices WHERE trust IN ({_sql_list(AI_TRUST)})))
+)"""  # noqa: S608
 # Auswertungen über alle Geräte (aktivste Geräte, meistblockierte Domains): nur Daten von
 # Geräten, deren DNS-Daten freigegeben sind – gespeicherte Altdaten anderer bleiben außen vor.
-_DNS_TRUST_LIST = ",".join(f"'{t.value}'" for t in sorted(DNS_TRUST))
-_DNS_RELEASED = f"mac IN (SELECT mac FROM devices WHERE trust IN ({_DNS_TRUST_LIST}))"  # noqa: S608
-# Chronik: Vorfall-Ereignisse nennen z. B. angefragte Domains. Für Firmengeräte und nicht
-# eingestufte Geräte bleibt nur sichtbar, was nachweislich kein Verhalten zeigt: Ereignisse
-# zu einem Vorfall ohne Verhaltensbezug ("neues Gerät") und Meldungen zur Firewallsperre.
+_DNS_RELEASED = f"mac IN (SELECT mac FROM devices WHERE trust IN ({_sql_list(DNS_TRUST)}))"  # noqa: S608
+# Chronik: Vorfall-Ereignisse nennen z. B. angefragte Domains, speichern aber keine Regel. Bei
+# Geräten, für die nicht jede Regel freigegeben ist, bleibt nur sichtbar, was zu einem
+# sichtbaren und zu keinem ausgeblendeten Vorfall passt, dazu Meldungen zur Firewallsperre.
+# "disconnected" tragen zwei Ereignisse: der Statuswechsel des Vorfalls (Detail leer oder
+# Notiz) und die Meldung zur Sperre, erkennbar an der Adresse im Detail ("IP …").
+_RESTRICTED = _sql_list(t for t, rules in RELEASED_RULES.items() if rules != BEHAVIOUR_RULES)
+_EVENT_INCIDENT = """EXISTS (
+    SELECT 1 FROM incidents
+    WHERE incidents.device_mac = events.device_mac
+      AND incidents.title != ''
+      AND instr(events.title, incidents.title) > 0
+      AND {condition}
+)"""
 _HIDE_BEHAVIOUR_EVENTS = f"""NOT (
     kind IN ('incident', 'incident_status')
     AND device_mac IS NOT NULL
-    AND device_mac IN (SELECT mac FROM devices WHERE trust IN ({_NO_BEHAVIOUR_LIST}))
+    AND device_mac IN (SELECT mac FROM devices WHERE trust IN ({_RESTRICTED}))
     AND tag NOT IN ('released', 'block_missing', 'block_protected', 'block_released',
-                    'block_conflict', 'release_failed')
-    AND NOT EXISTS (
-        SELECT 1 FROM incidents i
-        WHERE i.device_mac = events.device_mac
-          AND i.rule NOT IN ({_BEHAVIOUR_LIST})
-          AND i.title != ''
-          AND instr(events.title, i.title) > 0
-    )
+                    'block_conflict', 'release_failed', 'disconnect_undone',
+                    'disconnect_unfinished', 'follow_failed', 'move_unfinished',
+                    'block_excluded')
+    AND NOT (tag = 'disconnected' AND detail LIKE 'IP %')
+    AND ({_EVENT_INCIDENT.format(condition="NOT " + _VISIBLE)}
+         OR NOT {_EVENT_INCIDENT.format(condition=_VISIBLE)})
 )"""  # noqa: S608
 
 
@@ -367,14 +405,17 @@ class Store:
             dest.close()
 
     @contextmanager
-    def transaction(self) -> Iterator[None]:
-        self._db.execute("BEGIN")
+    def transaction(self, *, immediate: bool = False) -> Iterator[None]:
+        """``immediate`` nimmt die Schreibsperre sofort: Was darin gelesen wird, ändert bis
+        zum Schreiben kein anderer Prozess."""
+        self._db.execute("BEGIN IMMEDIATE" if immediate else "BEGIN")
         try:
             yield
+            self._db.execute("COMMIT")
         except BaseException:
-            self._db.execute("ROLLBACK")
+            if self._db.in_transaction:  # auch nach einem gescheiterten COMMIT
+                self._db.execute("ROLLBACK")
             raise
-        self._db.execute("COMMIT")
 
     def _migrate(self) -> None:
         version = self._db.execute("PRAGMA user_version").fetchone()[0]
@@ -403,7 +444,8 @@ class Store:
         Wer sie abgibt, behält sie als zuletzt gehaltene Adresse vermerkt.
         """
         return self._db.execute(
-            "UPDATE devices SET ip = NULL, last_ip = ip, last_ip_at = ? WHERE ip = ? AND mac != ?",
+            "UPDATE devices SET ip = NULL, ip_since = NULL, last_ip = ip, last_ip_at = ? "
+            "WHERE ip = ? AND mac != ?",
             (_ts(at), ip, keep_mac),
         ).rowcount
 
@@ -412,6 +454,11 @@ class Store:
         self._db.execute(
             "UPDATE devices SET last_ip = ?, last_ip_at = ? WHERE mac = ?", (ip, _ts(at), mac)
         )
+
+    def former_ip_at(self, mac: str) -> datetime | None:
+        """Wann das Gerät die zuletzt gehaltene Adresse abgab."""
+        row = self._db.execute("SELECT last_ip_at FROM devices WHERE mac = ?", (mac,)).fetchone()
+        return _dt(row[0]) if row and row[0] else None
 
     def former_holders(self, ip: str) -> list[Device]:
         """Geräte, die ``ip`` zuletzt hielten und sie abgegeben haben, jüngste Abgabe zuerst."""
@@ -430,18 +477,20 @@ class Store:
         self._db.execute(
             """
             INSERT INTO devices (mac, first_seen, last_seen, ip, hostname, vendor, name,
-                                 trust, protected, online, notes)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                                 trust, protected, online, notes, ip_since)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(mac) DO UPDATE SET
                 first_seen = excluded.first_seen, last_seen = excluded.last_seen,
                 ip = excluded.ip, hostname = excluded.hostname, vendor = excluded.vendor,
                 name = excluded.name, trust = excluded.trust, protected = excluded.protected,
-                online = excluded.online, notes = excluded.notes
+                online = excluded.online, notes = excluded.notes,
+                ip_since = excluded.ip_since
             """,
             (
                 d.mac, _ts(d.first_seen), _ts(d.last_seen), d.ip, d.hostname, d.vendor,
                 d.name, d.trust.value, int(d.protected),
                 None if d.online is None else int(d.online), d.notes,
+                None if d.ip_since is None else _ts(d.ip_since),
             ),
         )  # fmt: skip
         return d
@@ -629,7 +678,7 @@ class Store:
 
     def incident_by_id(self, incident_id: int) -> Incident | None:
         row = self._db.execute(
-            f"SELECT * FROM incidents WHERE id = ? AND {_HIDE_COMPANY_BEHAVIOUR}",  # noqa: S608
+            f"SELECT * FROM incidents WHERE id = ? AND {_VISIBLE}",  # noqa: S608
             (incident_id,),
         ).fetchone()
         return _incident(row) if row else None
@@ -641,7 +690,7 @@ class Store:
         return _incident(row) if row else None
 
     def incidents(self, statuses: frozenset[IncidentStatus] | None = None) -> list[Incident]:
-        sql = f"SELECT * FROM incidents WHERE {_HIDE_COMPANY_BEHAVIOUR}"  # noqa: S608
+        sql = f"SELECT * FROM incidents WHERE {_VISIBLE}"  # noqa: S608
         params: tuple[str, ...] = ()
         if statuses:
             sql += f" AND status IN ({','.join('?' * len(statuses))})"
@@ -822,12 +871,15 @@ class Store:
 
     def assessment(self, incident_id: int) -> Assessment | None:
         row = self._db.execute(
-            "SELECT * FROM ai_assessments WHERE incident_id = ?", (incident_id,)
+            f"SELECT * FROM ai_assessments WHERE incident_id = ? AND {_VISIBLE_ASSESSMENT}",  # noqa: S608
+            (incident_id,),
         ).fetchone()
         return _assessment(row) if row else None
 
     def assessments(self) -> dict[int, Assessment]:
-        rows = self._db.execute("SELECT * FROM ai_assessments").fetchall()
+        rows = self._db.execute(
+            f"SELECT * FROM ai_assessments WHERE {_VISIBLE_ASSESSMENT}"  # noqa: S608
+        ).fetchall()
         return {r["incident_id"]: _assessment(r) for r in rows}
 
     def delete_device_assessments(self, mac: str) -> int:
@@ -1088,6 +1140,76 @@ class Store:
             (mac, ip, _ts(at), incident_id, origin.value),
         )
 
+    def put_block(
+        self,
+        mac: str,
+        ip: str,
+        at: datetime,
+        incident_id: int | None,
+        origin: BlockOrigin,
+        state: BlockState,
+        other_ip: str | None = None,
+        other_origin: BlockOrigin | None = None,
+    ) -> None:
+        """Vermerk vollständig setzen; ein bestehender Vermerk des Geräts wird ersetzt."""
+        self._db.execute(
+            "INSERT OR REPLACE INTO blocks (device_mac, ip, blocked_at, incident_id, origin, "
+            "state, other_ip, other_origin) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                mac,
+                ip,
+                _ts(at),
+                incident_id,
+                origin.value,
+                state.value,
+                other_ip,
+                other_origin.value if other_origin else None,
+            ),
+        )
+
+    def swap_block(self, old: dict[str, Any], new: dict[str, Any]) -> bool:
+        """Vermerk ändern, wenn er noch so aussieht wie ``old``. False: Ein anderer Ablauf
+        hat ihn inzwischen geändert oder gelöscht."""
+        other_origin = new["other_origin"]
+        return (
+            self._db.execute(
+                "UPDATE blocks SET ip = ?, blocked_at = ?, origin = ?, state = ?, other_ip = ?, "
+                "other_origin = ? WHERE device_mac = ? AND ip = ? AND blocked_at = ? "
+                "AND state = ? AND other_ip IS ?",
+                (
+                    new["ip"],
+                    _ts(new["blocked_at"]),
+                    new["origin"].value,
+                    new["state"].value,
+                    new["other_ip"],
+                    other_origin.value if other_origin else None,
+                    old["device_mac"],
+                    old["ip"],
+                    _ts(old["blocked_at"]),
+                    old["state"].value,
+                    old["other_ip"],
+                ),
+            ).rowcount
+            == 1
+        )
+
+    def confirm_block(self, mac: str, ip: str, at: datetime) -> bool:
+        """Unfertigen Vermerk bestätigen. False: Er ist inzwischen weg oder ein anderer."""
+        return (
+            self._db.execute(
+                "UPDATE blocks SET state = ? "
+                "WHERE device_mac = ? AND ip = ? AND blocked_at = ? AND state = ?",
+                (BlockState.ACTIVE.value, mac, ip, _ts(at), BlockState.PENDING.value),
+            ).rowcount
+            == 1
+        )
+
+    def set_block_origin(self, mac: str, ip: str, at: datetime, origin: BlockOrigin) -> None:
+        self._db.execute(
+            "UPDATE blocks SET origin = ? WHERE device_mac = ? AND ip = ? AND blocked_at = ?",
+            (origin.value, mac, ip, _ts(at)),
+        )
+
     def block(self, mac: str) -> dict[str, object] | None:
         r = self._db.execute("SELECT * FROM blocks WHERE device_mac = ?", (mac,)).fetchone()
         return _block(r) if r else None
@@ -1096,10 +1218,23 @@ class Store:
         return {r["device_mac"]: _block(r) for r in self._db.execute("SELECT * FROM blocks")}
 
     def set_block_state(self, mac: str, state: BlockState) -> None:
-        self._db.execute("UPDATE blocks SET state = ? WHERE device_mac = ?", (state.value, mac))
+        """Zustand einer bestehenden Sperre; ein unfertiger Vermerk bleibt unfertig."""
+        self._db.execute(
+            "UPDATE blocks SET state = ? WHERE device_mac = ? AND state NOT IN (?, ?)",
+            (state.value, mac, BlockState.PENDING.value, BlockState.MOVING.value),
+        )
 
-    def delete_block(self, mac: str) -> int:
-        return self._db.execute("DELETE FROM blocks WHERE device_mac = ?", (mac,)).rowcount
+    def delete_block(self, mac: str, ip: str, at: datetime, other_ip: str | None = None) -> bool:
+        """Genau diesen Vermerk löschen. False: Er ist inzwischen weg oder ein anderer, oder
+        er nennt eine zweite Adresse, die der Aufrufer nicht kennt."""
+        return (
+            self._db.execute(
+                "DELETE FROM blocks WHERE device_mac = ? AND ip = ? AND blocked_at = ? "
+                "AND other_ip IS ?",
+                (mac, ip, _ts(at), other_ip),
+            ).rowcount
+            == 1
+        )
 
     # --- Lesepositionen der Datenquellen ------------------------------------------
 
@@ -1130,6 +1265,7 @@ def _device(r: sqlite3.Row) -> Device:
         protected=bool(r["protected"]),
         online=None if r["online"] is None else bool(r["online"]),
         notes=r["notes"],
+        ip_since=_dt(r["ip_since"]) if r["ip_since"] else None,
     )
 
 
@@ -1210,4 +1346,6 @@ def _block(r: sqlite3.Row) -> dict[str, object]:
         "incident_id": r["incident_id"],
         "origin": BlockOrigin(r["origin"]),
         "state": BlockState(r["state"]),
+        "other_ip": r["other_ip"],
+        "other_origin": BlockOrigin(r["other_origin"]) if r["other_origin"] else None,
     }
