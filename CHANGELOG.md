@@ -10,8 +10,12 @@ Safer firewall blocks, and the Disconnect button works for the first time. `ALUC
 - **Make a backup** (`scripts/update.sh` does it): the database moves from schema v13 to v15, and older versions refuse it.
 - **Disconnect and Release were tested only with a simulated firewall**, not with a real OPNsense. Try them with a device of your own first.
 
+### Security
+- **python-multipart 0.0.36** (from 0.0.34): fixes a denial of service (medium) that could be triggered on the login page without logging in ([CVE-2026-149228](https://github.com/Kludex/python-multipart/security/advisories/GHSA-qj86-fwff-p8c8)). Affects Aluco up to 0.11.0 if someone can reach the dashboard: it can become slow or unavailable; no data is exposed.
+
 ### Changed
 - **Aluco writes to the firewall only with `ALUCO_FIREWALL_WRITE=true`.** Before, setting `OPNSENSE_URL` was enough for Aluco to add and remove entries in the quarantine alias – when you disconnect a device, and on its own on every run when it checks the blocks. Now the default is read-only: the ARP table is still used, but Disconnect and Release are disabled and the runner does not touch the alias. **If you use OPNsense to disconnect devices, add `ALUCO_FIREWALL_WRITE=true` to `.env` after the update**, once you have checked the effect in a test network you are authorised to change (see `docs/opnsense.md`). An unknown value stops the start. **Blocks that already exist are no longer checked while writing is off**: if another device gets a blocked address, it stays without internet and Aluco does not report it. The runner logs an error at start while such blocks exist; the dashboard says why Disconnect and Release are not available. **Release disconnected devices before the update** and check the alias (see "Before updating from 0.11.0 or earlier" in `docs/operations.md`).
+- Python dependencies updated (`uvicorn` 0.58.0, `anthropic` 2.22.0).
 
 ### Fixed
 - **`ALUCO_EXCLUDE_NETS` now works in the Docker installation.** `compose.yaml` did not pass the setting to the container, so networks excluded in `.env` were still evaluated, without a message. **If you set it, check after the update**: the log of the `aluco` container shows the number of excluded networks at start. Devices from these networks that are already in the inventory stay there; mark them as `company`, or set them to `unknown` and delete their data in the dashboard. A value that is not a valid network now stops both containers at start; check with `docker compose ps`.

@@ -15,7 +15,7 @@ Only the latest release (see [CHANGELOG.md](CHANGELOG.md)); fixes land in `devel
 
 ## Known issues in 0.9.0 to 0.11.0
 
-Points 1 to 5 are fixed in 0.12.0, point 6 in 0.10.0. The fixes for blocks were tested only with a simulated firewall. Older versions have further issues, see below.
+Points 1 to 5 are fixed in 0.12.0, point 6 in 0.10.0. The fixes for blocks were tested only with a simulated firewall. For point 2, one limit remains: after a timeout of the firewall, an address can in rare cases still stay blocked without a record (see [docs/opnsense.md](docs/opnsense.md#known-limit-late-entries-after-a-timeout)). Older versions have further issues, see below.
 
 1. **`ALUCO_EXCLUDE_NETS` has no effect in the Docker installation.** `compose.yaml` does not pass the setting to the container. Networks you excluded in `.env` are still monitored, without a message.
 2. **A firewall block can hit another device.** A block applies to an IP address. If the address changes hands, the new device can be cut off from the internet, in some cases without a report. A failed or interrupted disconnect can leave an address blocked that Aluco has no record of. This only concerns blocks that were set without the button in the dashboard (see 5), for example by a direct request to the server.
