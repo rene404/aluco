@@ -14,6 +14,10 @@ TARGET="${1:-main}"
 [[ -z "$(git status --porcelain --untracked-files=no)" ]] \
   || { echo "update: lokale Änderungen im Repo – erst klären (git status)" >&2; exit 1; }
 
+# Bricht ein späterer Schritt ab: sagen, in welchem Zustand das System ist.
+hint=""
+trap '[[ $? == 0 || -z "$hint" ]] || echo "update: abgebrochen. $hint" >&2' EXIT
+
 before=$(git describe --tags --always)
 profiles=()
 docker compose --profile https ps --services --status running 2>/dev/null | grep -qx caddy \
@@ -37,11 +41,22 @@ if [[ "$before" == "$after" ]]; then
 fi
 
 echo "3/5 Images aktualisieren …"
-docker compose "${profiles[@]}" pull --quiet --ignore-buildable
+hint="Die bisherige Version läuft weiter, das Repo steht aber schon auf $after. \
+Ursache beheben (Meldung oben), dann erneut: scripts/update.sh $TARGET"
+# Ohne aluco und aluco-web: Ihr Image gibt es nur lokal. aluco-web hat keinen eigenen
+# build-Eintrag, darum würde --ignore-buildable es trotzdem laden wollen.
+services=$(docker compose "${profiles[@]}" config --services)
+pull=()
+for s in $services; do [[ "$s" == aluco || "$s" == aluco-web ]] || pull+=("$s"); done
+if (( ${#pull[@]} )); then
+  docker compose "${profiles[@]}" pull --quiet --ignore-buildable "${pull[@]}"
+fi
 docker compose build --quiet aluco
 
 echo "4/5 Neu starten …"
+hint="Vielleicht laufen nicht alle Dienste. Zustand: docker compose ps, Logs: docker compose logs"
 docker compose "${profiles[@]}" up -d --remove-orphans
+hint=""
 
 echo "5/5 Prüfen …"
 for _ in $(seq 1 30); do

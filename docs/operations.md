@@ -47,7 +47,18 @@ scripts/update.sh           # latest state of main
 scripts/update.sh v0.2.0    # specific version
 ```
 
-Procedure: **backup → `git` to the new state → pull/build images → restart → dashboard health check**. Aborts if the repo has local changes. If HTTPS (Caddy) is running, it stays active.
+Procedure: **backup → `git` to the new state → pull/build images → restart → dashboard health check**. Aborts if the repo has local changes. If HTTPS (Caddy) is running, it stays active. If a step fails after the switch to the new state, the script says what state the system is in and how to go on.
+
+### Update stops with "pull access denied"
+
+This happens on every update from 0.11.0 or earlier, because the script of the old version does the update. At this point the backup is done, the repo is on the new version, and the old version keeps running. Finish the update by hand:
+
+```sh
+docker compose build aluco
+docker compose up -d --remove-orphans                    # without HTTPS
+docker compose --profile https up -d --remove-orphans    # with HTTPS (Caddy)
+docker compose ps                                        # nothing may restart; aluco-web must become healthy
+```
 
 ### Going back to the previous version
 
