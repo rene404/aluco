@@ -21,10 +21,12 @@ case "$*" in
   *"ps --services"*) echo aluco; [ "$HTTPS" = 1 ] && echo caddy; exit 0 ;;
   *"config --services"*)
     [ "$FAIL" = config ] && exit 1
-    echo "$SERVICES"; exit 0 ;;
+    echo "$SERVICES"
+    case "$*" in *"--profile https"*) echo caddy ;; esac  # wie Compose: nur mit Profil
+    exit 0 ;;
   *" pull "*) [ "$FAIL" = pull ] && { echo "manifest unknown" >&2; exit 1; }; exit 0 ;;
   *" up "*) [ "$FAIL" = up ] && exit 1; exit 0 ;;
-  inspect*) echo healthy ;;
+  inspect*) [ "$FAIL" = health ] && echo unhealthy || echo healthy ;;
 esac
 """
 
@@ -46,11 +48,14 @@ def _bash_version() -> tuple[int, int]:
 OLD_BASH = pytest.mark.skipif(_bash_version() < (4, 4), reason="bash zu alt für das Skript")
 
 
-def _images() -> dict[str, str]:
-    """Dienst → Image aus ``compose.yaml`` (ohne YAML-Bibliothek; die Einrückung ist fest)."""
+def _services() -> dict[str, str]:
+    """Dienst → Abschnitt aus ``compose.yaml`` (ohne YAML-Bibliothek; feste Einrückung)."""
     services = (ROOT / "compose.yaml").read_text(encoding="utf-8").split("\nservices:\n")[1]
-    blocks = re.findall(r"^  ([a-z-]+):\n((?:    .*\n|\s*\n)+)", services, re.MULTILINE)
-    return {name: re.findall(r"^    image: (\S+)", b, re.MULTILINE)[0] for name, b in blocks}
+    return dict(re.findall(r"^  ([a-z-]+):\n((?:    .*\n|\s*\n)+)", services, re.MULTILINE))
+
+
+def _images() -> dict[str, str]:
+    return {n: re.findall(r"^    image: (\S+)", b, re.MULTILINE)[0] for n, b in _services().items()}
 
 
 def _update(
@@ -61,15 +66,19 @@ def _update(
     fakes.mkdir()
     shutil.copy(ROOT / "scripts" / "update.sh", scripts)
     for path, text in (
-        (scripts / "backup.sh", "#!/bin/sh\n"),
-        (fakes / "git", '#!/bin/sh\n[ "$1" = describe ] && echo v9.9.9\nexit 0\n'),
+        (scripts / "backup.sh", '#!/bin/sh\necho backup >>"$CALLS"\n'),
+        (fakes / "sleep", "#!/bin/sh\n"),
+        (
+            fakes / "git",
+            '#!/bin/sh\necho "git $*" >>"$CALLS"\n[ "$1" = describe ] && echo v9.9.9\nexit 0\n',
+        ),
         (fakes / "docker", FAKE_DOCKER),
     ):
         path.write_text(text)
         path.chmod(0o755)
     calls = tmp_path / "calls"
     calls.touch()
-    services = [name for name in _images() if https or name != "caddy"]
+    services = [name for name in _images() if name != "caddy"]
     env = {
         "PATH": f"{fakes}:{os.environ['PATH']}",
         "CALLS": str(calls),
@@ -95,7 +104,37 @@ def test_update_pulls_exactly_the_images_that_are_not_built_here(
     assert {"aluco", "aluco-web"} == _images().keys() - foreign
     assert named == (foreign if https else foreign - {"caddy"})
     assert "--ignore-buildable" in pull  # ein lokal gebautes Caddy (compose.local.yaml)
-    assert any(" build " in c for c in calls) and any(" up " in c for c in calls)
+    assert any(" build " in c for c in calls)
+    # Mit HTTPS gehört Caddy bei jedem Schritt dazu, sonst fehlte er beim Update.
+    for step in (" config ", " pull ", " up "):
+        [call] = [c for c in calls if step in c]
+        assert ("--profile https" in call) is https, call
+
+
+def test_update_makes_the_backup_first(tmp_path: Path) -> None:
+    _, calls = _update(tmp_path, https=True)
+    changing = ("git fetch", "git checkout", "git merge", " pull ", " build ", " up ")
+    first = next(i for i, c in enumerate(calls) if any(word in c for word in changing))
+    assert calls.count("backup") == 1 and calls.index("backup") < first
+
+
+def test_update_fails_when_the_dashboard_is_not_healthy(tmp_path: Path) -> None:
+    done, _ = _update(tmp_path, https=True, fail="health")
+    assert done.returncode == 1 and "Dashboard nicht gesund" in done.stderr
+    assert "Fertig" not in done.stdout
+
+
+def test_images_built_only_here_are_never_pulled() -> None:
+    """Das Skript der alten Version ruft ``pull`` schon mit der neuen ``compose.yaml`` auf. Nur
+    diese Zeile verhindert dort den Abbruch."""
+    without_build = {
+        name
+        for name, block in _services().items()
+        if _images()[name] == LOCAL_IMAGE and not re.search(r"^    build:", block, re.MULTILINE)
+    }
+    assert without_build == {"aluco-web"}
+    for name in without_build:
+        assert re.search(r"^    pull_policy: never\b", _services()[name], re.MULTILINE), name
 
 
 @pytest.mark.parametrize("fail", ["config", "pull"])

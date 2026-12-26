@@ -104,6 +104,7 @@ services:
 
   aluco-web:
     image: aluco:local # gleiches Image wie "aluco"; wird dort gebaut
+    pull_policy: never # nur lokal gebaut; sonst scheitert "docker compose pull"
     container_name: aluco-web
     command: ["web"]
     network_mode: host # Dashboard auf Port ALUCO_WEB_PORT (Standard 8088), nur Heimnetz/VPN
