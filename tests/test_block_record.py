@@ -882,7 +882,7 @@ def test_unfinished_disconnect_is_shown_as_such(store: Store, path: Path) -> Non
     for url in ("/devices", f"/devices/{MAC_A}"):
         page = client.get(url).text
         assert "Trennen nicht abgeschlossen" in page
-        assert "kein Internet" not in page
+        assert "neue IPv4-Verbindungen" not in page
     assert "/release" in client.get(f"/devices/{MAC_A}").text
     assert "räumt das" in client.get(f"/devices/{MAC_A}").text
 

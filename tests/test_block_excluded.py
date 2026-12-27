@@ -266,7 +266,7 @@ def test_dashboard_knows_the_excluded_nets(path: Path) -> None:
         client.post(f"/incidents/{normal}/status", data=data, headers=origin)
         assert firewall.ips == {IP_B}
     # Der Knopf sagt es schon vorher; im normalen Netz ist er benutzbar.
-    assert page.count("Ausgenommenes Netz") == page.count("wirklich vom Internet trennen") > 0
+    assert page.count("Ausgenommenes Netz") == page.count("wirklich trennen?") > 0
 
 
 def test_message_stays_visible_for_unclassified_devices(store: Store, push: Push) -> None:

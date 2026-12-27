@@ -140,7 +140,7 @@ class WeeklyReport:
             out.append(_("Entschieden: {list}", list=", ".join(decided)))
         out.append(_("Offen: {n}", n=self.open_now) if self.open_now else _("Nichts offen"))
         if self.blocked_devices:
-            out.append(_("Vom Internet getrennt: {n} Gerät(e)", n=self.blocked_devices))
+            out.append(_("Neue IPv4-Verbindungen gesperrt: {n} Gerät(e)", n=self.blocked_devices))
         out.append(
             _(
                 "DNS: {total} Anfragen, {pct} % blockiert",

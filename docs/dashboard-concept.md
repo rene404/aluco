@@ -40,7 +40,7 @@ It is based on a separate history (`incident_history`) with only rule, time, sta
 
 | Way | Assessment |
 |---|---|
-| Block at the router/firewall (OPNsense API, block list) | **Chosen** (from stage 1). Clean. |
+| Block at the router/firewall (OPNsense API, block list) | **Chosen** (from stage 1). Blocks new IPv4 connections; existing ones continue, and IPv6 is not covered (see [opnsense.md](opnsense.md)). |
 | Block via DNS (AdGuard) | Simple, can be bypassed with fixed DNS or DNS-over-HTTPS. Interim solution in stage 0. |
 | Quarantine VLAN | Cleanest separation, needs VLAN-capable access points (roadmap). |
 | ARP spoofing | Fragile, not a permanent solution. |
