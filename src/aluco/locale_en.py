@@ -529,6 +529,8 @@ EN: dict[str, str] = {
         "confirmed – Aluco changes nothing in the firewall. Release it in Aluco."
     ),
     "IP {ip} ist nicht mehr wirksam gesperrt, war aber noch im Quarantäne-Alias gespeichert. {reason}. Bitte in Aluco freigeben und bei Bedarf neu trennen.": "IP {ip} is no longer effectively blocked, but was still saved in the quarantine alias. {reason}. Release it in Aluco and disconnect it again if needed.",
+    "{label}: Sperre neu eingetragen": "{label}: block added again",
+    "IP {ip} war nicht mehr wirksam gesperrt. Aluco hat sie neu eingetragen. Dazwischen konnte das Gerät neue Verbindungen aufbauen.": "IP {ip} was no longer effectively blocked. Aluco added it again. In between, the device could open new connections.",
     "Neu eintragen hat nicht geholfen": "Adding it again did not help",
     "Aluco ändert gerade eine andere Sperre in der Firewall – nichts geändert, bitte gleich noch einmal versuchen": "Aluco is changing another block in the firewall right now – nothing changed, please try again shortly",
     "Die Datei {name} im Datenordner lässt sich nicht sperren ({error}) – an der Firewall nichts geändert": "The file {name} in the data folder cannot be locked ({error}) – nothing changed in the firewall",

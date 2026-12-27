@@ -454,3 +454,23 @@ def test_read_only_neither_writes_nor_creates_the_lock_file(
     runner.run_once()
     assert calls == [] and not (tmp_path / "firewall.lock").exists()
     assert sim.state() == ({IP_A}, set(), set()) and store.block(MAC_A) is not None
+
+
+def test_every_single_change_takes_the_lock(store: Store, sim: type[Sim], tmp_path: Path) -> None:
+    from aluco.filelock import LockBusy
+
+    blocker = _blocker(store, tmp_path)
+    with _held(tmp_path):
+        for change in (blocker.block, blocker.unblock):
+            with pytest.raises(LockBusy):
+                change(IP_A)
+    assert sim.state() == (set(), set(), set())
+
+
+def test_lock_file_is_never_followed_through_a_link(tmp_path: Path) -> None:
+    from aluco.filelock import FileLock, LockBusy
+
+    (tmp_path / "x.lock").symlink_to(tmp_path / "elsewhere")
+    with pytest.raises(LockBusy), FileLock(tmp_path / "x.lock").hold(0):
+        pass
+    assert not (tmp_path / "elsewhere").exists()

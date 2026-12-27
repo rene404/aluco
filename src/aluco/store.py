@@ -364,7 +364,7 @@ _HIDE_BEHAVIOUR_EVENTS = f"""NOT (
     AND tag NOT IN ('released', 'block_missing', 'block_protected', 'block_released',
                     'block_conflict', 'release_failed', 'disconnect_undone',
                     'disconnect_unfinished', 'follow_failed', 'move_unfinished',
-                    'block_excluded')
+                    'block_excluded', 'block_renewed')
     AND NOT (tag = 'disconnected' AND detail LIKE 'IP %')
     AND ({_EVENT_INCIDENT.format(condition="NOT " + _VISIBLE)}
          OR NOT {_EVENT_INCIDENT.format(condition=_VISIBLE)})

@@ -599,6 +599,11 @@ def resync(
             if key in reported:
                 current.setdefault(key, reported[key])
 
+    def unchecked() -> dict[str, str]:
+        """Bisheriger Meldestand der Sperren, die in diesem Lauf noch nicht fertig geprüft sind."""
+        left = blocks.keys() - checked
+        return {k: v for k, v in reported.items() if k.split("/")[0] in left}
+
     def urgent_for(ip: str, mac: str) -> str:
         """Name des heutigen Inhabers; ein geschützter macht die Meldung dringend. In einem
         ausgenommenen Netz (typisch: Firmennetz) ist jedes andere Gerät ein solcher Fall, aber
@@ -647,7 +652,12 @@ def resync(
             return _lost(store, mac, ip, clock())
 
         def attempted() -> None:
-            current[_renew_key(mac)] = clock().isoformat()
+            """Sofort speichern: Endet der Prozess nach dem Entfernen, sähe es sonst so aus, als
+            hätte jemand die Adresse von Hand entfernt. Scheitert das, bleibt die Firewall, wie
+            sie ist, und der Versuch zählt nicht."""
+            at = {_renew_key(mac): clock().isoformat()}
+            store.set_cursor(SYNC_CURSOR, json.dumps(unchecked() | current | at, sort_keys=True))
+            current.update(at)
 
         if renewed(mac, block):
             flag(mac, label, ip, "block_missing", _("Neu eintragen hat nicht geholfen"))
@@ -664,6 +674,7 @@ def resync(
             flag(mac, label, ip, "block_missing", problem)
         elif _renew_key(mac) in current:
             result.renewed.append(f"{label}: {ip}")
+            _report(store, mac, label, ip, "block_renewed", "", now)  # nur Chronik, kein Push
 
     def check(mac: str, block: dict[str, Any]) -> None:
         fresh = store.block(mac)
@@ -809,12 +820,16 @@ def resync(
     wait: float | None = None
     try:
         for mac, block in blocks.items():
-            urgent = result.urgent
+            urgent, warned = result.urgent, len(result.warnings)
             try:
                 try:
                     check(mac, block)
                 except LockBusy:  # warten, dann mit neuem Blick in den Alias von vorn
-                    result.urgent = urgent
+                    if len(result.warnings) == warned:
+                        result.urgent = urgent
+                    for key in (mac, _other_key(mac)):  # schon gemeldet, nicht noch einmal
+                        if key in current:
+                            reported[key] = current[key]
                     with _exclusive(blocker, wait):
                         active = blocker.blocked()
                         check(mac, block)
@@ -1065,6 +1080,13 @@ def _report(store: Any, mac: str, label: str, ip: str, kind: str, other: str, no
                 ip=ip,
                 reason=other,
             )
+    elif kind == "block_renewed":
+        title = _("{label}: Sperre neu eingetragen", label=label)
+        detail = _(
+            "IP {ip} war nicht mehr wirksam gesperrt. Aluco hat sie neu eingetragen. Dazwischen "
+            "konnte das Gerät neue Verbindungen aufbauen.",
+            ip=ip,
+        )
     elif kind == "block_excluded":
         title = _("{label}: Sperre in einem ausgenommenen Netz", label=label)
         detail = _(
