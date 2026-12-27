@@ -214,7 +214,7 @@ def create_app(
     if blocker is None and cfg.firewall.can_write:  # ohne ALUCO_FIREWALL_WRITE nur lesen
         from aluco.runner import build_firewall
 
-        blocker = build_firewall(cfg.firewall)
+        blocker = build_firewall(cfg.firewall.with_data_dir(cfg.db_path.parent))
     if assessor is None and cfg.ai.enabled:
         from aluco.ai import build_assessor
 
