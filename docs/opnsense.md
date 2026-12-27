@@ -1,28 +1,70 @@
 # OPNsense: disconnecting devices (stage 1)
 
-As of: 2026-12-27 · Tested once with OPNsense 26.7 in a virtual machine, not on real hardware (see [What the tests cover](#what-the-tests-cover)) · Prerequisite: OPNsense as the firewall between the ISP router and the home network
+As of: 2026-12-27 · Tested with OPNsense 26.7 in a virtual machine, not on real hardware (see [What the tests cover](#what-the-tests-cover)) · Prerequisite: OPNsense as the firewall between the ISP router and the home network
 
-With OPNsense, Aluco can **block new IPv4 connections of a device to the internet** ("Disconnect") – always manually, with confirmation, never for devices on the protected list or company devices. Technically, Aluco adds the device's IP address to a firewall alias; a rule blocks this alias towards the internet. In addition, the firewall's ARP table provides the devices on the network.
+With OPNsense, Aluco can **block new IPv4 connections of a device to the internet** ("Disconnect") – always manually, with confirmation, never for devices on the protected list or company devices. Technically, Aluco adds the device's IP address to a firewall alias; one rule blocks connections from this alias towards the internet, a second one blocks connections from outside to it. In addition, the firewall's ARP table provides the devices on the network.
 
 **Limits – "disconnected" does not mean completely offline:**
 
 - **Existing connections continue.** OPNsense blocks only new connections. A running upload or a remote session goes on until it ends. To stop it, delete the states of the device in OPNsense after disconnecting: *Firewall → Diagnostics → States*, search for its IP address. Aluco does not do this itself.
-- **IPv6 is not blocked.** Aluco adds only the IPv4 address to the alias, and the default rules of OPNsense allow IPv6 from the LAN. If your network has IPv6, the device can still reach everything that is available over IPv6.
+- **IPv6 is not blocked.** Aluco adds only the IPv4 address to the alias, and the default rules of OPNsense allow IPv6 from the LAN. If your network has IPv6, the device can still reach everything that is available over IPv6. The rules below also cover IPv6, but that has no effect as long as the alias contains no IPv6 address.
+- **New connections from outside need the second rule.** If a port forwarding or another rule allows access to the device from the internet (e.g. remote access to a camera), the first rule does not stop it: new connections from outside still reach the disconnected device. Only the [second rule](#setup-in-opnsense) blocks them, and only over IPv4. Without such a permission, OPNsense blocks access from outside by default.
 - **The home network stays reachable.** Traffic between devices on the same network bypasses the firewall. Real isolation needs VLANs (roadmap).
 
 ## Setup in OPNsense
 
-1. Create an **alias**: *Firewall → Aliases → +* · name `aluco_quarantine` · type **Host(s)** · content empty · save, then **Apply**.
-2. **Rule** on the LAN interface: *Firewall → Rules*, choose **LAN** in the interface filter, then **+** · interface **LAN** · action **Block** · source: alias `aluco_quarantine` · destination: **any** except the Aluco server (otherwise Aluco no longer sees the device) · description "Aluco quarantine". Optionally a second rule before it that allows DNS to the Aluco server.
-   - **Move the rule before every rule that allows traffic from the LAN**, including "Default allow LAN to any rule": tick the checkbox of the new rule, then press the arrow **Move rule before this rule** in the row of the first of these rules. Then **Apply**. A new rule is placed after the default rule and has no effect there. Entering sequence 1 is not enough: the default rule can have the same number.
+1. Create two **aliases**: *Firewall → Aliases → +*, type **Host(s)**, **Save** after each one, then **Apply**.
+   - `aluco_quarantine`, content empty. Aluco fills it.
+   - `aluco_server`, content: the IP address of the Aluco server (type it and press Enter).
+2. **First rule, from the device:** *Firewall → Rules*, choose **LAN** in the interface filter at the top left, then **+**. Set these fields and leave the others as they are:
+
+   | Field | Value |
+   |---|---|
+   | Description | `Aluco quarantine` |
+   | Interface | **LAN** |
+   | Action | **Block** |
+   | Direction | **In** |
+   | Version | **any** (IPv4 and IPv6) |
+   | Source | `aluco_quarantine` |
+   | Invert Destination | ticked |
+   | Destination | `aluco_server` |
+
+   This blocks everything except the Aluco server (otherwise Aluco no longer sees the device). Optionally add a rule before it that allows DNS to the Aluco server.
+   - **Check that Interface shows LAN** before you save. It is filled in only if the interface filter is set to LAN. Without an interface, OPNsense creates a floating rule for all interfaces.
+   - **Move the rule before every rule that allows traffic from the LAN**, including "Default allow LAN to any rule" and "Default allow LAN IPv6 to any rule": tick the checkbox of the new rule, then press the arrow **Move selected rule before this rule** in the row of the first of these rules. A new rule is placed after the default rules and has no effect there. Entering sequence 1 is not enough: the default rule can have the same number.
    - **Check floating and group rules as well.** OPNsense evaluates them before the rules of the LAN interface. If one of them allows traffic from the LAN, that traffic gets through in spite of the block. Change that rule, or create the block rule as a floating rule before it.
    - **Do not rely on the order in the rule list.** It can differ from the order OPNsense has loaded. Then the device stays online although Aluco shows it as disconnected.
-   - **Test the rule** once Aluco is configured, see [Test the rule](#test-the-rule).
-3. **User for Aluco** with minimal privileges: *System → Access → Users → +* · name `aluco` · privileges (*Effective Privileges*): **Diagnostics: PF Table IP addresses** (add and remove entries in the alias), **Firewall: Aliases** (read the alias) and – for the ARP table – **Diagnostics: ARP Table**. *Firewall: Alias: Edit* is **not** needed. Then, for the user, under *API keys* **+** → the file with key and secret is downloaded.
+
+   **Second rule, to the device:** press **+** again.
+
+   | Field | Value |
+   |---|---|
+   | Description | `Aluco quarantine (to device)` |
+   | Interface | **LAN** |
+   | Action | **Block** |
+   | Direction | **Out** (from the firewall into the LAN) |
+   | Version | **any** |
+   | Source | **any** |
+   | Destination | `aluco_quarantine` |
+
+   It blocks new connections from outside to the device. With the default rules, it does not have to be moved. If you have rules of your own with direction **Out** or **Both** that allow traffic into the LAN, it must be before them. If the Aluco server is on a different network than the device, this rule also blocks new connections from Aluco to the device; to allow them, tick **Invert Source** and choose `aluco_server` as the source (not tested).
+
+   Then press **Apply**. **Test the rules** once Aluco is configured, see [Test the rule](#test-the-rule).
+3. **User for Aluco** with minimal privileges: *System → Access → Users → +* · username `aluco` · tick **Scrambled Password** (Aluco uses only the API key) · **Privileges**: **Diagnostics: PF Table IP addresses** (add and remove entries in the alias), **Firewall: Aliases** (read the alias) and – for the ARP table – **Diagnostics: ARP Table**. *Firewall: Alias: Edit* is **not** needed. Save, then press **Create and download API key for this user** in the row of the user and confirm → the file with key and secret is downloaded.
 4. **Fingerprint** of the firewall certificate (OPNsense usually uses a self-signed one):
    ```sh
    echo | openssl s_client -connect <firewall>:443 2>/dev/null | openssl x509 -noout -fingerprint -sha256
    ```
+
+### Change an existing setup
+
+If you set up the rule with an earlier version of this guide, it covers only IPv4, and the second rule is missing.
+
+1. Create the alias `aluco_server` as in step 1, then **Apply**.
+2. Edit the existing rule "Aluco quarantine": **Version** to **any**. Under **Destination**, choose `aluco_server` **and deselect "Single host or Network"**: the list allows several entries, and the old address stays selected otherwise. Leave **Invert Destination** ticked and save. If OPNsense says "Destination address type should match selected TCP/IP protocol version", the IPv4 address is still selected.
+3. Create the second rule as in step 2, then **Apply** and [test the rules](#test-the-rule).
+
+The second rule is the important part: it closes the way from outside. The change to **any** has no effect yet, because Aluco adds no IPv6 addresses.
 
 ## Configure Aluco (`.env`)
 
@@ -53,9 +95,10 @@ Use a device of your own on which you can run `curl`:
    ```
    `-4` forces IPv4. Without it, the page can load over IPv6, which is not blocked, and the rule looks ineffective although it works. Do not test in a browser or an app: it can reuse an existing connection, which continues after disconnecting. Each `curl` command opens a new one.
 3. Disconnect the device in Aluco and run the command again. It must now fail. If it only says that the name could not be resolved, the DNS server was blocked; repeat the test with an IPv4 address that answered before.
-4. **Release** the device. The command must work again.
+4. If a port forwarding leads to the device, test the second rule as well while the device is disconnected: open a **new** connection from outside, e.g. with a phone on mobile data (Wi-Fi off), using the public IPv4 address of your connection instead of a name. It must have worked before you disconnected the device and must fail now.
+5. **Release** the device. Both must work again.
 
-If the command still works in step 3, the rule has no effect. Release the device first, because **Release** is not available while writing is off. Then set `ALUCO_FIREWALL_WRITE=false`, run `docker compose up -d aluco aluco-web` again, correct the rule and repeat the test. The test shows only this one kind of connection: rules that allow other ports or destinations must be checked in the rule list.
+If the command still works in step 3, the first rule has no effect; if the connection in step 4 still works, the second one is missing or has no effect. Release the device first, because **Release** is not available while writing is off. Then set `ALUCO_FIREWALL_WRITE=false`, run `docker compose up -d aluco aluco-web` again, correct the rule and repeat the test. The test shows only this one kind of connection: rules that allow other ports or destinations must be checked in the rule list.
 
 **Blocks that already exist when writing is off** (for example after updating from 0.11 or earlier, where `OPNSENSE_URL` alone was enough). It is better to release them before the update, see [operations.md](operations.md#before-updating-from-0110-or-earlier):
 
@@ -95,7 +138,19 @@ In versions up to 0.11.0, a failed or repeated disconnect could leave an address
 
 The automated tests run against a simulated firewall alias, not against OPNsense, and send no packets. They check which addresses Aluco adds to or removes from the alias and when it refuses.
 
-In addition, Aluco 0.12.0 was tested **once** against a real **OPNsense 26.7 in a virtual machine**, with one test device and one other device on the LAN. The alias and the rule were created through the API, not in the web interface, and only the default rules existed besides them. The steps in the web interface above follow the official OPNsense documentation and have not been tried out. Results:
+In addition, Aluco 0.12.0 was tested against a real **OPNsense 26.7 in a virtual machine**, with one test device and one other device on the LAN.
+
+**Setup in the web interface:** the steps above – aliases, both rules, moving the first one, **Apply**, user and API key – were clicked through once in a browser, starting with the default rules, and so was the change of an existing setup (while no device was disconnected). After that, new connections were measured on each path, with the block set and released by Aluco:
+
+| New connection | First rule only | Both rules |
+|---|---|---|
+| from the device, IPv4 | blocked | blocked |
+| from outside through a port forwarding, IPv4 | **open** | blocked |
+| from the device and from outside, IPv6 | open | open |
+
+With an IPv6 address added to the alias by hand, both rules blocked IPv6 as well. The other device was not affected, and after the release everything worked again. "Test the rule" was carried out with a local test server instead of the real example.com, and "from outside" was a test computer on the WAN side.
+
+**Behavior of Disconnect and Release**, tested once with the first rule only, created through the API:
 
 - **Disconnect:** new IPv4 connections (TCP and UDP) were blocked; the other device was not affected. Existing connections continued, also after the firewall rules were reloaded, and IPv6 stayed open.
 - **Release:** new connections worked again after about a second, and the alias was empty.
@@ -104,4 +159,4 @@ In addition, Aluco 0.12.0 was tested **once** against a real **OPNsense 26.7 in 
 - **Late or missing answers from OPNsense:** Aluco cleaned up its entry at once or in a later run. The limit described above did not occur, but the test does not rule it out.
 - **Privileges:** the ones listed above are enough, and a key with only *Diagnostics: ARP Table* works for read-only use.
 
-**Not tested:** real firewall hardware, other versions (including the later 26.7.11), Wi-Fi, VLANs, NetAlertX as a second device source, Aluco in Docker against a real OPNsense, and existing connections over a longer time (observed for 39 seconds). Check it once with your own device behind your firewall before relying on it.
+**Not tested:** floating, group or additional LAN rules together with the block, an Aluco server on a different network than the device, real firewall hardware, other versions (including the later 26.7.11), Wi-Fi, VLANs, NetAlertX as a second device source, Aluco in Docker against a real OPNsense, and existing connections over a longer time (observed for 39 seconds). Check it once with your own device behind your firewall before relying on it.

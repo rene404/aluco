@@ -2,6 +2,12 @@
 
 Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions follow [SemVer](https://semver.org/).
 
+## [Unreleased]
+
+### Changed
+- **OPNsense guide: a second firewall rule is needed if a device can be reached from outside.** With the rule from the guide so far, new connections from the internet through a port forwarding or another permission still reach a disconnected device. The guide now has a second rule that blocks them over IPv4. **If you use Disconnect, add it** (see "Change an existing setup" in `docs/opnsense.md`). Existing connections and IPv6 are still not blocked.
+- The steps in the web interface of OPNsense were tried out with OPNsense 26.7 in a virtual machine and corrected. The first rule now uses an alias for the Aluco server and also covers IPv6; this has no effect yet, because Aluco adds no IPv6 addresses.
+
 ## [0.12.0] – 2026-12-27
 
 Safer firewall blocks, and the Disconnect button works for the first time. `ALUCO_EXCLUDE_NETS` takes effect in the Docker installation. Stored incidents and DNS queries are used only for the right device and trust level. **Read this before you update:**
