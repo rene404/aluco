@@ -2,7 +2,7 @@
 
 Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions follow [SemVer](https://semver.org/).
 
-## [0.12.0] – 2026-12-25
+## [0.12.0] – 2026-12-27
 
 Safer firewall blocks, and the Disconnect button works for the first time. `ALUCO_EXCLUDE_NETS` takes effect in the Docker installation. Stored incidents and DNS queries are used only for the right device and trust level. **Read this before you update:**
 
