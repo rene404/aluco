@@ -148,6 +148,38 @@ jobs:
           docker logs aluco 2>&1 | tail -5
           docker logs aluco 2>&1 | grep -q "Lernmodus"
           stat -c '%a' .env | grep -qx 600
+      - name: Dateisperre zwischen Runner und Dashboard (./data)
+        # Eigene Dateien statt firewall.lock. Die Sperre gilt, bis der andere Container das Ende
+        # anzeigt; so hängt das Ergebnis nicht davon ab, wie schnell der Rechner ist.
+        run: |
+          code='
+          import sys, time
+          from pathlib import Path
+          from aluco.filelock import FileLock, LockBusy
+          ende = Path("/data/ci-sperre.ende")
+          try:
+              with FileLock(Path("/data/ci-sperre.lock")).hold(0):
+                  print("frei", flush=True)
+                  bis = time.monotonic() + float(sys.argv[1])
+                  while not ende.exists() and time.monotonic() < bis:
+                      time.sleep(0.1)
+          except LockBusy as e:
+              print("belegt" if e.__cause__ is None else f"Fehler: {e}")
+          '
+          sperre() { docker compose exec -T "$1" python -c "$code" "$2" </dev/null; }
+          for paar in "aluco aluco-web" "aluco-web aluco"; do
+            read -r halter anderer <<<"$paar"
+            rm -f /tmp/halter
+            sperre "$halter" 60 >/tmp/halter &
+            for _ in $(seq 1 100); do grep -qs . /tmp/halter && break; sleep 0.2; done
+            waehrend=$(sperre "$anderer" 0)
+            docker compose exec -T "$anderer" touch /data/ci-sperre.ende
+            wait $!
+            danach=$(sperre "$anderer" 0)
+            docker compose exec -T "$anderer" rm /data/ci-sperre.ende /data/ci-sperre.lock
+            echo "$halter: $(cat /tmp/halter) | $anderer währenddessen: $waehrend, danach: $danach"
+            test "$(cat /tmp/halter)/$waehrend/$danach" = frei/belegt/frei
+          done
       - name: Sichern, Server "neu aufsetzen", wiederherstellen
         run: |
           # Merkmal, das nach der Rücksicherung wieder da sein muss: Gerät mit Laptop-Agent
