@@ -6,7 +6,12 @@ With OPNsense, Aluco can **block new IPv4 connections of a device to the interne
 
 **Limits – "disconnected" does not mean completely offline:**
 
-- **Existing connections continue.** OPNsense blocks only new connections. A running upload or a remote session goes on until it ends. To stop it, delete the states of the device in OPNsense after disconnecting: *Firewall → Diagnostics → States*, search for its IP address. Aluco does not do this itself.
+- **Existing connections continue.** OPNsense blocks only new connections. A running upload or a remote session goes on until it ends. Aluco does not end it. To do so yourself:
+  1. Make sure that [both rules](#setup-in-opnsense) are active, then disconnect the device.
+  2. Delete the states of the device in OPNsense: *Firewall → Diagnostics → States*, search for its IP address.
+  3. Search again and check whether something is left; if so, delete it again. Entries with the state `CLOSED:SYN_SENT` can be refused attempts from outside.
+
+  **Without the second rule, deleting is not reliable:** a connection in which the other side also sends on its own, such as a VPN or a video call, can come back at once. Existing IPv6 connections can be deleted as well, but the device can open new ones immediately, because IPv6 is not blocked.
 - **IPv6 is not blocked.** Aluco adds only the IPv4 address to the alias, and the default rules of OPNsense allow IPv6 from the LAN. If your network has IPv6, the device can still reach everything that is available over IPv6. The rules below also cover IPv6, but that has no effect as long as the alias contains no IPv6 address.
 - **New connections from outside need the second rule.** If a port forwarding or another rule allows access to the device from the internet (e.g. remote access to a camera), the first rule does not stop it: new connections from outside still reach the disconnected device. Only the [second rule](#setup-in-opnsense) blocks them, and only over IPv4. Without such a permission, OPNsense blocks access from outside by default.
 - **The home network stays reachable.** Traffic between devices on the same network bypasses the firewall. Real isolation needs VLANs (roadmap).
@@ -150,9 +155,10 @@ In addition, Aluco 0.12.0 was tested against a real **OPNsense 26.7 in a virtual
 
 With an IPv6 address added to the alias by hand, both rules blocked IPv6 as well. The other device was not affected, and after the release everything worked again. "Test the rule" was carried out with a local test server instead of the real example.com, and "from outside" was a test computer on the WAN side.
 
-**Behavior of Disconnect and Release**, tested once with the first rule only, created through the API:
+**Behavior of Disconnect and Release**, tested once with the first rule only, created through the API (deleting states: with and without the second rule):
 
 - **Disconnect:** new IPv4 connections (TCP and UDP) were blocked; the other device was not affected. Existing connections continued, also after the firewall rules were reloaded, and IPv6 stayed open.
+- **Deleting states:** without the second rule, a UDP stream in which both sides send on their own came back after its states had been deleted, even after repeated attempts; with both rules, deleting them once was enough. This was observed when deleting single states through the API, with a UDP test program instead of a real VPN or video call. Deleting them by hand in the web interface was not tried in this case.
 - **Release:** new connections worked again after about a second, and the alias was empty.
 - **Reload and restart:** a block survived a reload of the rules and a restart of OPNsense; the restart also ended the existing connections. A released address did not come back after either.
 - **Address change:** the block followed the device once the old entry had left the ARP table (the test removed it by hand instead of waiting 20 minutes).

@@ -5,7 +5,7 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versio
 ## [Unreleased]
 
 ### Changed
-- **OPNsense guide: a second firewall rule is needed if a device can be reached from outside.** With the rule from the guide so far, new connections from the internet through a port forwarding or another permission still reach a disconnected device. The guide now has a second rule that blocks them over IPv4. **If you use Disconnect, add it** (see "Change an existing setup" in `docs/opnsense.md`). Existing connections and IPv6 are still not blocked.
+- **OPNsense guide: a second firewall rule is needed if a device can be reached from outside.** With the rule from the guide so far, new connections from the internet through a port forwarding or another permission still reach a disconnected device. The guide now has a second rule that blocks them over IPv4. **If you use Disconnect, add it** (see "Change an existing setup" in `docs/opnsense.md`). It is also needed if you delete the states of a disconnected device in OPNsense to end existing connections: without it, some of them can come back at once. Existing connections and IPv6 are still not blocked.
 - The steps in the web interface of OPNsense were tried out with OPNsense 26.7 in a virtual machine and corrected. The first rule now uses an alias for the Aluco server and also covers IPv6; this has no effect yet, because Aluco adds no IPv6 addresses.
 
 ## [0.12.0] – 2026-12-27
