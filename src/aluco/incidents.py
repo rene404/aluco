@@ -32,7 +32,7 @@ from aluco.model import (
     NotifyState,
     utcnow,
 )
-from aluco.policy import disconnect_refusal, may_record
+from aluco.policy import disconnect_refusal, may_use
 
 log = logging.getLogger(__name__)
 
@@ -80,12 +80,12 @@ class IncidentService:
     def ingest(self, finding: Finding, at: datetime | None = None) -> Incident | None:
         """Befund aufnehmen; liefert den neuen oder aktualisierten Vorfall.
 
-        ``None``, wenn die Einstufung des Geräts diesen Vorfall nicht zulässt (``may_record``).
+        ``None``, wenn die Einstufung des Geräts diesen Vorfall nicht zulässt (``may_use``).
         Engine und Agent prüfen das schon vorher – diese Prüfung fängt jeden weiteren Weg ab.
         """
         now = at or utcnow()
         device = self._store.device(finding.device_mac) if finding.device_mac else None
-        if not may_record(device, finding.rule):
+        if not may_use(device, finding.rule):
             log.warning("Vorfall %s verworfen: Gerät ist dafür nicht freigegeben", finding.rule)
             return None
         existing = self._store.incident_by_fingerprint(finding.fingerprint)

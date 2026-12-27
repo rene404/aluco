@@ -13,7 +13,7 @@ from typing import Protocol
 from aluco.ai import Assessment
 from aluco.i18n import _
 from aluco.model import Device, Incident, NotifyState, Severity, TrustLevel
-from aluco.policy import Action, allows
+from aluco.policy import Action, allows, may_use
 
 log = logging.getLogger(__name__)
 
@@ -142,9 +142,10 @@ def deliver_pending(
     Meldeschwelle, inzwischen geschlossene und alle, solange kein Push-Dienst eingerichtet
     ist. Eine vorhandene KI-Einschätzung wird mitgeschickt, ist aber nie Voraussetzung.
 
-    Geprüft wird unmittelbar vor dem Versand, nicht beim Vormerken: Ist das Gerät nicht für
-    Meldungen mit Inhalt freigegeben, geht für ein neues, nicht eingestuftes Gerät eine
-    Meldung ohne Namen und Adresse raus, alles andere wird übersprungen.
+    Geprüft wird unmittelbar vor dem Versand, nicht beim Vormerken: Lässt die Einstufung den
+    Vorfall nicht mehr zu (``may_use``) oder keine Meldung mit Inhalt, geht für ein neues,
+    nicht eingestuftes Gerät eine Meldung ohne Namen und Adresse raus, alles andere wird
+    übersprungen.
     """
     result = Delivery()
     for incident in store.pending_notifications():
@@ -156,8 +157,10 @@ def deliver_pending(
             continue
         device = store.device(incident.device_mac) if incident.device_mac else None
         assessment = store.assessment(incident.id)
-        if device is not None and not allows(device, Action.PUSH_DETAIL):
-            if incident.rule != "new_device" or device.trust is not TrustLevel.UNKNOWN:
+        released = device is None or allows(device, Action.PUSH_DETAIL)
+        if not released or not may_use(device, incident.rule):
+            unknown = device is not None and device.trust is TrustLevel.UNKNOWN
+            if incident.rule != "new_device" or not unknown:
                 store.set_notify(incident.id, NotifyState.SKIPPED)
                 result.skipped += 1
                 continue

@@ -1,8 +1,9 @@
 """Freigabeprüfung: Was darf Aluco mit den Daten eines Geräts tun?
 
 Eine Stelle für alle Fragen dieser Art. Wer Daten eines Geräts erfasst oder verwendet, fragt
-``allows`` und prüft die Einstufung nicht selbst. Unbekannt ist die sichere Voreinstellung:
-Ein nicht eingestuftes Gerät kann ein Firmengerät sein (zweiter Netzwerkadapter, neue MAC).
+``allows`` (Gerät) oder ``may_use`` (Vorfall) und prüft die Einstufung nicht selbst.
+Unbekannt ist die sichere Voreinstellung: Ein nicht eingestuftes Gerät kann ein Firmengerät
+sein (zweiter Netzwerkadapter, neue MAC).
 """
 
 from __future__ import annotations
@@ -50,10 +51,8 @@ DNS_TRUST = _ALLOWED[Action.DNS_CAPTURE]
 # DNS-Regeln, die auch ohne gespeicherte Domains auskommen: reine Listentreffer.
 LIST_RULES = frozenset({"bad_domain"})
 
-# Für diese Einstufungen wertet Aluco gar kein Verhalten aus. Verhaltens-Vorfälle solcher
-# Geräte (aus der Zeit vor der Einstufung oder vor einem Update) bleiben ausgeblendet.
-NO_BEHAVIOUR = frozenset(TrustLevel) - _ALLOWED[Action.LIST_CHECK]
-
+# Einstufungen, deren KI-Bewertungen gezeigt und verschickt werden (für Abfragen im Store).
+AI_TRUST = _ALLOWED[Action.AI]
 
 # Vorfälle aus Berichten des Laptop-Agenten.
 AGENT_RULES = frozenset(r for r in BEHAVIOUR_RULES if r.startswith("agent_"))
@@ -64,21 +63,33 @@ def allows(device: Device, action: Action) -> bool:
     return device.trust in _ALLOWED[action]
 
 
-def may_record(device: Device | None, rule: str) -> bool:
-    """Darf ein Vorfall dieser Regel für dieses Gerät gespeichert werden?
+def _rule_action(rule: str) -> Action:
+    """Welche Freigabe ein Vorfall zu Verhalten braucht."""
+    if rule in AGENT_RULES:
+        return Action.AGENT
+    if rule in LIST_RULES:
+        return Action.LIST_CHECK
+    return Action.DNS_CAPTURE
 
-    Letzte Prüfung vor dem Speichern, unabhängig davon, wer den Befund liefert: Ein Vorfall zu
-    Verhalten nennt Domains oder Programme. Ohne bekanntes Gerät gibt es dafür keine Freigabe.
+
+def may_use(device: Device | None, rule: str) -> bool:
+    """Darf ein Vorfall dieser Regel für dieses Gerät gespeichert, gezeigt, gemeldet werden?
+
+    Ein Vorfall zu Verhalten nennt Domains oder Programme. Maßgeblich ist die Einstufung im
+    Moment der Verwendung: Nach einer Herabstufung gilt für gespeicherte Vorfälle dasselbe wie
+    für neue. Ohne bekanntes Gerät gibt es keine Freigabe. Push und KI brauchen zusätzlich
+    die Freigabe des Geräts (``PUSH_DETAIL``, ``AI``).
     """
     if rule not in BEHAVIOUR_RULES:
         return True  # z. B. "Neues Gerät": nur Inventar
-    if device is None:
-        return False
-    if rule in AGENT_RULES:
-        return allows(device, Action.AGENT)
-    if rule in LIST_RULES:
-        return allows(device, Action.LIST_CHECK)
-    return allows(device, Action.DNS_CAPTURE)
+    return device is not None and allows(device, _rule_action(rule))
+
+
+# Dieselbe Regel als Tabelle für Abfragen im Store: Verhaltensregeln je Einstufung.
+RELEASED_RULES: dict[TrustLevel, frozenset[str]] = {
+    trust: frozenset(r for r in BEHAVIOUR_RULES if trust in _ALLOWED[_rule_action(r)])
+    for trust in TrustLevel
+}
 
 
 def disconnect_refusal(store: Any, device: Device, now: datetime) -> str | None:

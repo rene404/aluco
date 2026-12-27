@@ -53,6 +53,8 @@ def _entry(
 
 
 def test_service_logs_lifecycle_without_identifiers(store: Store) -> None:
+    # Eine KI-Bewertung zählt nur bei einem Gerät, das für die KI freigegeben ist.
+    store.save_device(Device(mac=MAC_A, first_seen=T0, last_seen=T0, trust=TrustLevel.KNOWN))
     service = IncidentService(store)
     inc = service.ingest(_finding(), at=T0)
     assert inc.id is not None

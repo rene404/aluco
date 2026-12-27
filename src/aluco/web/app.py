@@ -11,6 +11,7 @@ import ipaddress
 import json
 import os
 import re
+import sqlite3
 import time
 from collections.abc import Awaitable, Callable, Iterator
 from contextlib import contextmanager
@@ -22,6 +23,7 @@ from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from jinja2 import Environment, FileSystemLoader, select_autoescape
+from markupsafe import escape
 from starlette.applications import Starlette
 from starlette.concurrency import run_in_threadpool
 from starlette.middleware import Middleware
@@ -46,10 +48,13 @@ from aluco.config import (
     AiSettings,
     ConfigError,
     FirewallSettings,
+    Network,
     agent_settings_from_env,
     ai_settings_from_env,
     db_path_from_env,
     firewall_settings_from_env,
+    in_networks,
+    parse_networks,
 )
 from aluco.devices import (
     DeviceBlockedError,
@@ -133,6 +138,8 @@ class WebConfig:
     language: str = "de"  # ALUCO_LANGUAGE: de | en
     agent: AgentSettings = field(default_factory=AgentSettings)
     theme: Theme = field(default_factory=Theme)  # ALUCO_UI_ACCENT
+    # ALUCO_EXCLUDE_NETS: Geräte mit einer Adresse darin trennt das Dashboard nicht.
+    exclude_nets: tuple[Network, ...] = ()
 
     @classmethod
     def from_env(cls, env: dict[str, str] | None = None) -> WebConfig:
@@ -160,6 +167,7 @@ class WebConfig:
             firewall=firewall_settings_from_env(e),
             agent=agent_settings_from_env(e),
             theme=_theme(e.get("ALUCO_UI_ACCENT")),
+            exclude_nets=parse_networks(e.get("ALUCO_EXCLUDE_NETS")),
             trust_proxy=e.get("ALUCO_WEB_TRUST_PROXY", "").lower() in {"1", "true", "yes"},
             language=_language(e.get("ALUCO_LANGUAGE")),
             allowed_hosts=tuple(
@@ -184,12 +192,26 @@ def _language(raw: str | None) -> str:
         raise ConfigError(f"ALUCO_LANGUAGE: {exc}") from exc
 
 
+def _with_notes(error: Exception, text: str | None = None) -> str:
+    """Fehlertext samt Hinweisen, z. B. dass eine Adresse vielleicht noch gesperrt ist."""
+    return " ".join([text or str(error), *getattr(error, "__notes__", ())])
+
+
+def _database_busy(error: sqlite3.OperationalError) -> Response:
+    """Der Runner schreibt gerade und gab die Datenbank nicht rechtzeitig frei. Jeder andere
+    Datenbankfehler bleibt ein Fehler."""
+    if getattr(error, "sqlite_errorcode", 0) & 0xFF != sqlite3.SQLITE_BUSY:
+        raise error
+    text = i18n._("Die Datenbank ist gerade belegt – bitte in einigen Minuten erneut versuchen.")
+    return PlainTextResponse(_with_notes(error, text), status_code=503)
+
+
 def create_app(
     cfg: WebConfig, assessor: Assessor | None = None, blocker: Blocker | None = None
 ) -> Starlette:
     """``assessor``/``blocker``: für Tests; sonst aus der Konfiguration erzeugt."""
     i18n.set_language(cfg.language)
-    if blocker is None and cfg.firewall.enabled:
+    if blocker is None and cfg.firewall.can_write:  # ohne ALUCO_FIREWALL_WRITE nur lesen
         from aluco.runner import build_firewall
 
         blocker = build_firewall(cfg.firewall)
@@ -197,6 +219,8 @@ def create_app(
         from aluco.ai import build_assessor
 
         assessor = build_assessor(cfg.ai)
+    # OPNsense eingerichtet, Schreiben aber aus: eigener Hinweis statt „Braucht die Firewall“.
+    firewall_read_only = blocker is None and cfg.firewall.enabled
     sessions = Sessions(cfg.session_hours * 3600)
     throttle = LoginThrottle()
     tz = ZoneInfo(cfg.timezone)
@@ -227,7 +251,9 @@ def create_app(
         explain=views.explain,
         ai_enabled=assessor is not None,
         firewall_enabled=blocker is not None,
+        firewall_read_only=firewall_read_only,
         may_disconnect=lambda d: allows(d, Action.DISCONNECT),
+        excluded=lambda d: in_networks(d.ip, cfg.exclude_nets),
         has_dns_data=lambda d: allows(d, Action.DNS_CAPTURE),
     )
     templates.filters["local"] = lambda dt: dt.astimezone(tz).strftime(i18n._("%d.%m.%Y %H:%M"))
@@ -403,10 +429,17 @@ def create_app(
         except ValueError:
             return PlainTextResponse(i18n._("Unbekannter Status"), status_code=400)
         note = str(form.get("note", ""))[:500]
+        # Adresse aus der Rückfrage; ohne Angabe (kein Aufruf über den Knopf) kein Vergleich.
+        confirmed_ip = str(form["ip"]) if "ip" in form else None
         if new_status is IncidentStatus.DISCONNECTED:
             # Nur mit Firewall und ausdrücklicher Bestätigung – nie ein Schein-Status.
             if blocker is None:
-                return PlainTextResponse(i18n._("Braucht die Firewall (Stufe 1)"), status_code=400)
+                reason = (
+                    i18n._("Schreiben in die Firewall ist aus (ALUCO_FIREWALL_WRITE)")
+                    if firewall_read_only
+                    else i18n._("Braucht die Firewall (Stufe 1)")
+                )
+                return PlainTextResponse(reason, status_code=400)
             if form.get("confirm") != "ja":
                 return PlainTextResponse(i18n._("Trennen muss bestätigt werden"), status_code=400)
 
@@ -416,20 +449,31 @@ def create_app(
             with store() as s:
                 try:
                     if new_status is IncidentStatus.DISCONNECTED:
-                        updated = disconnect(s, blocker, incident_id, note=note)  # type: ignore[arg-type]
+                        updated = disconnect(
+                            s,
+                            blocker,  # type: ignore[arg-type]
+                            incident_id,
+                            note=note,
+                            exclude_nets=cfg.exclude_nets,
+                            confirmed_ip=confirmed_ip,
+                        )
                     else:
                         with s.transaction():
                             updated = IncidentService(s).transition(
                                 incident_id, new_status, note=note
                             )
-                except KeyError:
-                    return PlainTextResponse(i18n._("Vorfall nicht gefunden"), status_code=404)
+                except KeyError as e:
+                    text = _with_notes(e, i18n._("Vorfall nicht gefunden"))
+                    return PlainTextResponse(text, status_code=404)
                 except TransitionError as e:
-                    return PlainTextResponse(str(e), status_code=409)
+                    return PlainTextResponse(_with_notes(e), status_code=409)
                 except (AdapterError, QuarantineError) as e:
                     return PlainTextResponse(
-                        i18n._("Trennen fehlgeschlagen: {error}", error=e), status_code=502
+                        i18n._("Trennen fehlgeschlagen: {error}", error=_with_notes(e)),
+                        status_code=502,
                     )
+                except sqlite3.OperationalError as e:
+                    return _database_busy(e)
                 return updated, {d.mac: d for d in s.devices()}, s.assessments()
 
         outcome = await run_in_threadpool(work)
@@ -476,6 +520,8 @@ def create_app(
         if isinstance(outcome, Response):
             return outcome
         incident, devices, assessments, error = outcome
+        if incident is None:  # während der Bewertung gelöscht oder ausgeblendet
+            return PlainTextResponse(i18n._("Vorfall nicht gefunden"), status_code=404)
         if is_htmx(request):
             return render(
                 request,
@@ -627,7 +673,12 @@ def create_app(
     async def device_release(request: Request) -> Response:
         """Getrenntes Gerät wieder freigeben."""
         if blocker is None:
-            return PlainTextResponse(i18n._("Keine Firewall eingerichtet"), status_code=400)
+            reason = (
+                i18n._("Schreiben in die Firewall ist aus (ALUCO_FIREWALL_WRITE)")
+                if firewall_read_only
+                else i18n._("Keine Firewall eingerichtet")
+            )
+            return PlainTextResponse(reason, status_code=400)
         try:
             mac = normalize_mac(request.path_params["mac"])
         except ValueError:
@@ -641,10 +692,17 @@ def create_app(
                     return PlainTextResponse(
                         i18n._("Freigeben fehlgeschlagen: {error}", error=e), status_code=502
                     )
+                except sqlite3.OperationalError as e:
+                    return _database_busy(e)
             return None
 
         failed = await run_in_threadpool(work)
-        return failed or RedirectResponse(f"/devices/{mac}?released=1", status_code=303)
+        if failed is not None:
+            return failed
+        target = f"/devices/{mac}?released=1"
+        if is_htmx(request):
+            return Response(status_code=204, headers={"HX-Redirect": target})
+        return RedirectResponse(target, status_code=303)
 
     async def device_forget(request: Request) -> Response:
         """Altdaten eines nicht eingestuften Geräts löschen."""
@@ -743,6 +801,8 @@ def create_app(
         if request.method == "POST" and not _same_origin(request):
             return PlainTextResponse(i18n._("Herkunft der Anfrage ungültig"), status_code=403)
         response = await call_next(request)
+        if is_htmx(request) and response.status_code >= 400:
+            response = await _as_html(response)
         response.headers.update(
             {
                 "Content-Security-Policy": (
@@ -778,6 +838,17 @@ def create_app(
         Mount("/static", StaticFiles(directory=HERE / "static"), name="static"),
     ]
     return Starlette(routes=routes, middleware=[Middleware(BaseHTTPMiddleware, dispatch=guard)])
+
+
+async def _as_html(response: Response) -> Response:
+    """Fehlertext für htmx: Es setzt ihn als HTML in die Seite, darum maskiert.
+
+    Die Texte nennen Gerätenamen und Antworten der Firewall, beides kommt von außen.
+    """
+    if not response.headers.get("content-type", "").startswith("text/plain"):
+        return response
+    parts = [part async for part in response.body_iterator]  # type: ignore[attr-defined]
+    return HTMLResponse(escape(b"".join(parts).decode()), status_code=response.status_code)
 
 
 def _host_allowed(host_header: str, extra: tuple[str, ...]) -> bool:

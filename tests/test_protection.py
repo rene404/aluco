@@ -113,6 +113,9 @@ class Firewall:
     def blocked(self) -> set[str]:
         return set(self.ips)
 
+    def listed(self) -> set[str]:
+        return self.blocked()
+
 
 class Devices:
     name = "devices"

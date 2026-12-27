@@ -186,6 +186,11 @@ class OPNsense:
                 continue
         return out
 
+    def listed(self) -> set[str]:
+        """Wirksam gesperrt oder gespeichert. Eine nur gespeicherte Adresse wäre nach dem
+        nächsten Neuladen der Firewall gesperrt."""
+        return self.blocked() | self._configured()
+
     def fetch_sightings(self) -> list[DeviceSighting]:
         """Aktuelle ARP-Einträge der Firewall (ohne abgelaufene)."""
         rows = self._client.request("GET", "/api/diagnostics/interface/get_arp")  # ACL: get_arp*

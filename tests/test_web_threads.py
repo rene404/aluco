@@ -49,6 +49,9 @@ class SlowBlocker:
     def blocked(self) -> set[str]:
         return set(self.ips)
 
+    def listed(self) -> set[str]:
+        return self.blocked()
+
 
 def _db(tmp_path: Path) -> tuple[Path, int]:
     path = tmp_path / "t.db"

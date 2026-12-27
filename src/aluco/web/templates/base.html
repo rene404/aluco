@@ -4,11 +4,12 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex, nofollow">
-  <meta name="htmx-config" content='{"includeIndicatorStyles": false, "allowEval": false, "allowScriptTags": false, "selfRequestsOnly": true}'>
+  <meta name="htmx-config" content='{"includeIndicatorStyles": false, "allowEval": false, "allowScriptTags": false, "selfRequestsOnly": true, "responseHandling": [{"code": "204", "swap": false}, {"code": "[23]..", "swap": true}, {"code": "[45]..", "swap": true, "error": true, "target": "#notice", "swapOverride": "innerHTML", "select": "unset"}]}'>
   <title>{% block title %}Aluco{% endblock %} · Aluco</title>
   <link rel="stylesheet" href="/static/aluco.css">
   <link rel="stylesheet" href="/theme.css">
   <script src="/static/htmx-2.0.11.min.js" integrity="sha384-2OatzQy1H+Zd/IIrjr1TcuDGqLXeHhbooAyJY1KdQMKnr4LZ22k31GBLdYKHmVjg" defer></script>
+  <script src="/static/aluco.js" defer></script>
 </head>
 <body>
   {% block nav %}
@@ -32,6 +33,8 @@
   </header>
   {% endblock %}
   <main class="page">
+    {# Fehlertexte: htmx zeigt sie hier an (responseHandling oben), sonst blieben sie unsichtbar. #}
+    <div id="notice" class="error-notice" role="alert"></div>
     {% block content %}{% endblock %}
   </main>
   <footer class="footer">Aluco {{ version }} · {{ _("Hausradar für dein Netz") }}</footer>

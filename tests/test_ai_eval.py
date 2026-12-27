@@ -76,6 +76,12 @@ def test_contexts_contain_no_identifiers() -> None:
         (lambda f: f[0]["geraet"].update(trust="company"), "trust=company werden nie"),
         (lambda f: f[0]["geraet"].update(trust="unknown"), "trust=unknown werden nie"),
         (lambda f: f[0]["geraet"].update(trust="guest"), "trust=guest werden nie"),
+        (
+            lambda f: next(c for c in f if c["regel"] == "agent_port")["geraet"].update(
+                trust="iot"
+            ),
+            "agent_port bei trust=iot werden nie",
+        ),
         (lambda f: f[0].update(vorgeschichte=[{"regel": "x", "status": "new"}]), "Vorgeschichte"),
         (
             lambda f: f[0].update(

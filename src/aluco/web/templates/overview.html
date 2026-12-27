@@ -63,8 +63,8 @@
     <h2 id="dns-title">{{ _("DNS-Aktivität") }}</h2>
     <div class="legend"><span><i class="sw sw-allowed"></i>{{ _("erlaubt") }}</span><span><i class="sw sw-blocked"></i>{{ _("blockiert") }}</span></div>
     <nav class="segmented" aria-label="{{ _('Zeitraum') }}">
-      <a href="/?range=24h&amp;events={{ event_filter }}" hx-get="/?range=24h&amp;events={{ event_filter }}" hx-target="#dns" hx-select="#dns" hx-swap="outerHTML" {% if rng == "24h" %}aria-current="true"{% endif %}>24 h</a>
-      <a href="/?range=7d&amp;events={{ event_filter }}" hx-get="/?range=7d&amp;events={{ event_filter }}" hx-target="#dns" hx-select="#dns" hx-swap="outerHTML" {% if rng == "7d" %}aria-current="true"{% endif %}>{{ _("7 Tage") }}</a>
+      <a href="/?range=24h&amp;events={{ event_filter }}" hx-get="/?range=24h&amp;events={{ event_filter }}" hx-target="#dns" hx-select="#dns" hx-select-oob="#notice" hx-swap="outerHTML" {% if rng == "24h" %}aria-current="true"{% endif %}>24 h</a>
+      <a href="/?range=7d&amp;events={{ event_filter }}" hx-get="/?range=7d&amp;events={{ event_filter }}" hx-target="#dns" hx-select="#dns" hx-select-oob="#notice" hx-swap="outerHTML" {% if rng == "7d" %}aria-current="true"{% endif %}>{{ _("7 Tage") }}</a>
     </nav>
   </div>
   {% if chart.total %}
@@ -81,7 +81,7 @@
       <h2 id="chronik-title">{{ _("Chronik") }}</h2>
       <nav class="chips" aria-label="{{ _('Chronik filtern') }}">
         {% for key, label in [("all", _("Alles")), ("incidents", _("Vorfälle")), ("devices", _("Geräte")), ("system", _("System"))] %}
-        <a class="chip" href="/?events={{ key }}&amp;range={{ rng }}" hx-get="/?events={{ key }}&amp;range={{ rng }}" hx-target="#chronik" hx-select="#chronik" hx-swap="outerHTML" {% if event_filter == key %}aria-current="true"{% endif %}>{{ label }}</a>
+        <a class="chip" href="/?events={{ key }}&amp;range={{ rng }}" hx-get="/?events={{ key }}&amp;range={{ rng }}" hx-target="#chronik" hx-select="#chronik" hx-select-oob="#notice" hx-swap="outerHTML" {% if event_filter == key %}aria-current="true"{% endif %}>{{ label }}</a>
         {% endfor %}
       </nav>
     </div>

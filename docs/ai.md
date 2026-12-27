@@ -11,7 +11,7 @@ New incidents are pre-assessed by Claude – or a local model via Ollama: **harm
 | Rule (e.g. "new device", "new domain") and its description | Device name, hostname, notes |
 | Severity, count | IP and MAC addresses |
 | Trust level (known or IoT) | Incident title (often contains the device name) |
-| Vendor according to the scan, whether the MAC address is random | Data of **company devices, guests and unclassified devices** – these are never assessed (incidents without a device, e.g. a data source alert, are) |
+| Vendor according to the scan, whether the MAC address is random | Data of **company devices, guests and unclassified devices** – these are never assessed, and neither are laptop agent incidents of a device that is no longer `known` (incidents without a device, e.g. a data source alert, are) |
 | For domain rules: the main domain and up to 15 most-used main domains of the device (7 days) | Full queries, local names (`*.arpa`, `.local`, `.lan`, `fritz.box` …), DNS logs, history |
 | Up to 5 **other open incidents of the same device** (±7 days): only rule, offset ("5 min later"), status and their AI verdict | For these other incidents: title, domains, details; **resolved and ignored** incidents |
 
@@ -89,7 +89,7 @@ ALUCO_AI_MODEL=qwen3:4b
 
 ## Measuring assessment quality (sample set)
 
-To make prompt changes and model switches comparable, there is a fixed **sample set** of 34 incidents (`src/aluco/ai_eval_cases.json`): every rule that is assessed in operation, typical false alarms (vendor domains, known programs), attempts to inject instructions via domain names or program names, and combinations of several incidents on one device. The set contains only incidents the AI gets to see in operation: `aluco ai-eval` rejects a case whose device is a guest, unclassified or a company device. "New device" is not in the set – such a device is unclassified, so it is never assessed. Each case is prepared like a real incident; for each case it is defined which verdict and recommendation still count as correct.
+To make prompt changes and model switches comparable, there is a fixed **sample set** of 34 incidents (`src/aluco/ai_eval_cases.json`): every rule that is assessed in operation, typical false alarms (vendor domains, known programs), attempts to inject instructions via domain names or program names, and combinations of several incidents on one device. The set contains only incidents the AI gets to see in operation: `aluco ai-eval` rejects a case whose device is a guest, unclassified or a company device, and a laptop agent incident on a device that is not `known`. "New device" is not in the set – such a device is unclassified, so it is never assessed. Each case is prepared like a real incident; for each case it is defined which verdict and recommendation still count as correct.
 
 ```sh
 aluco ai-eval --provider ollama --ollama-url http://192.0.2.5:11434 --model qwen3:4b --repeat 2

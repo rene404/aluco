@@ -11,7 +11,7 @@ from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from aluco.i18n import _, fmt_dec, fmt_int, ngettext
-from aluco.model import OPEN_STATUSES, EventKind, HistoryKind, IncidentStatus, Severity
+from aluco.model import OPEN_STATUSES, BlockState, EventKind, HistoryKind, IncidentStatus, Severity
 from aluco.store import Store
 
 WEEK = timedelta(days=7)
@@ -140,7 +140,7 @@ class WeeklyReport:
             out.append(_("Entschieden: {list}", list=", ".join(decided)))
         out.append(_("Offen: {n}", n=self.open_now) if self.open_now else _("Nichts offen"))
         if self.blocked_devices:
-            out.append(_("Vom Internet getrennt: {n} Gerät(e)", n=self.blocked_devices))
+            out.append(_("Neue IPv4-Verbindungen gesperrt: {n} Gerät(e)", n=self.blocked_devices))
         out.append(
             _(
                 "DNS: {total} Anfragen, {pct} % blockiert",
@@ -184,7 +184,7 @@ def build_report(store: Store, end: datetime) -> WeeklyReport:
             r.resolved += 1
         elif h.status is IncidentStatus.DISCONNECTED:
             r.disconnected += 1
-    r.blocked_devices = len(store.blocks())
+    r.blocked_devices = sum(b["state"] is not BlockState.PENDING for b in store.blocks().values())
     for hour, total, blocked in store.dns_hourly(since=start):
         if hour < end:
             r.dns_total += total

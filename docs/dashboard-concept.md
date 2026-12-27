@@ -40,12 +40,12 @@ It is based on a separate history (`incident_history`) with only rule, time, sta
 
 | Way | Assessment |
 |---|---|
-| Block at the router/firewall (OPNsense API, block list) | **Chosen** (from stage 1). Clean. |
+| Block at the router/firewall (OPNsense API, block list) | **Chosen** (from stage 1). Blocks new IPv4 connections; existing ones continue, and IPv6 is not covered (see [opnsense.md](opnsense.md)). |
 | Block via DNS (AdGuard) | Simple, can be bypassed with fixed DNS or DNS-over-HTTPS. Interim solution in stage 0. |
 | Quarantine VLAN | Cleanest separation, needs VLAN-capable access points (roadmap). |
 | ARP spoofing | Fragile, not a permanent solution. |
 
-Rule: disconnect only at the push of a button, with confirmation. The only automatic action is "unknown new device → quarantine". The protected list (infrastructure and marked devices) can never be blocked.
+Rule: disconnect only at the push of a button, with confirmation. Aluco never disconnects a device on its own. The protected list (infrastructure and marked devices) can never be blocked.
 
 ## Laptops
 
