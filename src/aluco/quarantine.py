@@ -10,13 +10,15 @@ from __future__ import annotations
 import json
 import logging
 from collections.abc import Callable, Collection, Mapping
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from time import monotonic
-from typing import Any, Protocol
+from typing import Any, Protocol, runtime_checkable
 
 from aluco.adapters.base import AdapterError
 from aluco.config import Network, in_networks, plain_ip
+from aluco.filelock import LockBusy
 from aluco.i18n import _
 from aluco.incidents import ALLOWED_TRANSITIONS, IncidentService, TransitionError
 from aluco.model import (
@@ -46,6 +48,9 @@ RETRY_GRACE = timedelta(minutes=1)
 # Wartezeit bei kurzem Laufabstand ständig neu, und niemand käme zum Freigeben. Kürzer als der
 # übliche Laufabstand von fünf Minuten: Dort fällt kein Versuch aus.
 FOLLOW_PAUSE = timedelta(minutes=4)
+# Wirkt eine neu eingetragene Adresse so lange danach noch, ist der Fall erledigt. Verschwindet
+# sie vorher wieder, half das Eintragen nicht: Der Abgleich meldet es und versucht es nicht erneut.
+RENEW_SETTLED = timedelta(minutes=5)
 _IN_PROGRESS = (BlockState.PENDING, BlockState.MOVING)
 
 
@@ -54,6 +59,19 @@ class Blocker(Protocol):
     def unblock(self, ip: str) -> None: ...
     def blocked(self) -> set[str]: ...  # jetzt wirksam gesperrt
     def listed(self) -> set[str]: ...  # wirksam gesperrt oder gespeichert
+
+
+@runtime_checkable
+class Exclusive(Protocol):
+    """Firewall, bei der sich Änderungen nicht überschneiden dürfen."""
+
+    def exclusive(self, wait: float | None = None) -> AbstractContextManager[None]: ...
+
+
+def _exclusive(blocker: Blocker, wait: float | None = None) -> AbstractContextManager[None]:
+    """Andere Änderungen am Alias warten so lange. Immer vor dem ersten Vermerk und nie in einer
+    Transaktion holen: Ist sie nicht zu haben (``LockBusy``), hat sich nichts geändert."""
+    return blocker.exclusive(wait) if isinstance(blocker, Exclusive) else nullcontext()
 
 
 class QuarantineError(RuntimeError):
@@ -78,7 +96,22 @@ def disconnect(
     Zwischen den Aufrufen kann der Runner die Adresse einem anderen Gerät zuordnen. Darum prüft
     Aluco beim Vermerken, direkt vor dem Sperren und beim Bestätigen neu, ob das Gerät genau
     die vermerkte Adresse noch hält (``_lost``).
+
+    Der ganze Ablauf samt Zurücknehmen läuft unter der Sperre für Änderungen am Alias.
     """
+    with _exclusive(blocker):  # erst danach lesen: Das Warten kann gedauert haben
+        return _disconnect(store, blocker, incident_id, note, now, exclude_nets, confirmed_ip)
+
+
+def _disconnect(
+    store: Any,
+    blocker: Blocker,
+    incident_id: int,
+    note: str,
+    now: datetime | None,
+    exclude_nets: tuple[Network, ...],
+    confirmed_ip: str | None,
+) -> Any:
     now, started = now or utcnow(), monotonic()
 
     def clock() -> datetime:
@@ -367,6 +400,11 @@ def release(store: Any, blocker: Blocker, mac: str, now: datetime | None = None)
     Einen unfertigen Vermerk übernimmt es vorher, damit Abgleich und zweites Freigeben warten.
     Scheitert es, gibt es ihn nach der kurzen Wartezeit wieder frei.
     """
+    with _exclusive(blocker):
+        _claim_and_release(store, blocker, mac, now)
+
+
+def _claim_and_release(store: Any, blocker: Blocker, mac: str, now: datetime | None) -> None:
     now, started = now or utcnow(), monotonic()
     block = store.block(mac)
     if block is None:
@@ -441,6 +479,7 @@ SYNC_CURSOR = "quarantine:reported"  # bereits gemeldete Abweichungen je Gerät 
 class SyncResult:
     moved: list[str] = field(default_factory=list)  # Sperre auf neue IP übertragen
     released: list[str] = field(default_factory=list)  # eigene Sperre aufgelöst (Adresse vergeben)
+    renewed: list[str] = field(default_factory=list)  # nur noch gespeichert, neu eingetragen
     warnings: list[str] = field(default_factory=list)  # neue Abweichungen → Push-Meldung
     urgent: bool = False  # ein geschütztes oder Firmengerät ist betroffen → hohe Priorität
     failed: int = 0  # Sperren, deren Prüfung an einem unerwarteten Fehler scheiterte
@@ -461,6 +500,9 @@ def resync(
       den eigenen Eintrag zurück und löscht den Vermerk. Einen fremden Eintrag lässt es stehen.
     - Steht sie nicht mehr im Alias (z. B. von Hand entfernt), meldet Aluco das und sperrt
       **nicht** selbst neu. War das Entfernen zuvor gescheitert, ist die Freigabe jetzt erledigt.
+    - Ist eine eigene Adresse noch gespeichert, aber nicht mehr wirksam, hat sie niemand
+      entfernt. Aluco trägt sie einmal neu ein, wenn das Gerät auch jetzt getrennt werden
+      dürfte (``_renew``), und meldet es, wenn das nicht hilft oder nicht erlaubt ist.
     - Hält ein anderes Gerät die Adresse: Eine Sperre, die Aluco selbst gesetzt hat, wird aus
       dem Alias genommen, im Alias nachgeprüft und gelöscht – das gesperrte Gerät sperrt Aluco
       nicht von selbst neu. Eine Sperre unklarer Herkunft (``legacy``, ``preexisting``) bleibt
@@ -482,6 +524,9 @@ def resync(
     Jede Abweichung wird einmal gemeldet (Chronik + Push), bis sie verschwunden ist. Ein
     wiederholter Lauf nach einem Teilfehler findet den Zwischenstand vor und ruft nichts
     doppelt auf. Ein Fehler bei einer Sperre hält die anderen nicht auf.
+
+    Geprüft wird ohne Sperre für den Alias, geändert nur mit ihr. Ist sie gerade vergeben, wartet
+    Aluco darauf und prüft diese Sperre danach von vorn.
     """
     now, started = now or utcnow(), monotonic()
     result = SyncResult()
@@ -512,6 +557,20 @@ def resync(
             return block["blocked_at"] <= failed <= clock() < failed + FOLLOW_PAUSE
         except (KeyError, TypeError, ValueError):
             return False
+
+    def renewed(mac: str, block: dict[str, Any]) -> bool:
+        """Hat Aluco diese Sperre schon neu eingetragen, ohne dass sie seither beständig war?"""
+        try:
+            at = datetime.fromisoformat(reported[_renew_key(mac)])
+            if at < block["blocked_at"]:  # galt einer früheren Sperre
+                return False
+            return block["ip"] not in active or clock() < at + RENEW_SETTLED
+        except (KeyError, TypeError, ValueError):
+            return False
+
+    def writing() -> AbstractContextManager[None]:
+        """Nicht warten: Danach wäre die Prüfung davor veraltet (siehe unten)."""
+        return _exclusive(blocker, 0.0)
 
     def flag(mac: str, label: str, ip: str, kind: str, detail: str = "", key: str = "") -> None:
         key = key or mac
@@ -558,21 +617,53 @@ def resync(
         dann, und der Abgleich entfernt keinen Eintrag, der inzwischen einem anderen gehört."""
         mac, ip, stuck = block["device_mac"], block["ip"], block["other_ip"] is not None
         state = BlockState.MOVING if stuck else BlockState.PENDING
-        claimed = {**block, "blocked_at": clock(), "state": state}
-        if not store.swap_block(block, claimed):
-            keep(mac)
-            return
-        gone = _remove(blocker, ip)
-        if gone and not stuck:
-            if _forget(store, claimed, label, now, holder):
-                result.released.append(f"{label}: {ip}")
-                if in_networks(ip, exclude_nets):  # ein anderes Gerät war betroffen
-                    result.urgent = True
-            return
-        # Steht die zweite Adresse noch, darf der Vermerk nicht weg.
-        store.swap_block(claimed, {**block, "state": BlockState.RELEASE_FAILED})
+        with writing():
+            claimed = {**block, "blocked_at": clock(), "state": state}
+            if not store.swap_block(block, claimed):
+                keep(mac)
+                return
+            gone = _remove(blocker, ip)
+            if gone and not stuck:
+                if _forget(store, claimed, label, now, holder):
+                    result.released.append(f"{label}: {ip}")
+                    if in_networks(ip, exclude_nets):  # ein anderes Gerät war betroffen
+                        result.urgent = True
+                return
+            # Steht die zweite Adresse noch, darf der Vermerk nicht weg.
+            store.swap_block(claimed, {**block, "state": BlockState.RELEASE_FAILED})
         if not gone:
             flag(mac, label, ip, "release_failed", holder)
+
+    def renew(mac: str, block: dict[str, Any], label: str) -> None:
+        """Die Adresse wirkt nicht mehr. Steht sie noch in der Konfiguration, neu eintragen."""
+        ip = str(block["ip"])
+        if block["origin"] is not BlockOrigin.ALUCO or block["state"] is not BlockState.ACTIVE:
+            flag(mac, label, ip, "block_missing")
+            return
+
+        def refusal() -> str | None:
+            if in_networks(ip, exclude_nets):
+                return _excluded_refusal(label, ip)
+            return _lost(store, mac, ip, clock())
+
+        def attempted() -> None:
+            current[_renew_key(mac)] = clock().isoformat()
+
+        if renewed(mac, block):
+            flag(mac, label, ip, "block_missing", _("Neu eintragen hat nicht geholfen"))
+            return
+        if ip not in blocker.listed():  # von Hand entfernt
+            flag(mac, label, ip, "block_missing")
+            return
+        with writing():
+            if store.block(mac) != block:
+                keep(mac)
+                return
+            problem = refusal() or _renew(blocker, ip, refusal, attempted)
+        if problem:
+            flag(mac, label, ip, "block_missing", problem)
+        elif _renew_key(mac) in current:
+            result.renewed.append(f"{label}: {ip}")
 
     def check(mac: str, block: dict[str, Any]) -> None:
         fresh = store.block(mac)
@@ -588,7 +679,8 @@ def resync(
             return
         if block["other_ip"] is not None or block["state"] is BlockState.MOVING:
             left = block["other_ip"]
-            cleaned = _remove_other(store, blocker, block, clock())
+            with writing():
+                cleaned = _remove_other(store, blocker, block, clock())
             if cleaned is None:
                 keep(mac)
                 return
@@ -598,18 +690,19 @@ def resync(
         stuck = block["other_ip"] is not None
         if block["state"] is BlockState.PENDING:
             # Vor dem Firewall-Aufruf übernehmen: Ein neues Trennen oder Freigeben wartet dann.
-            claimed = {**block, "blocked_at": clock()}
-            if stuck or not store.swap_block(block, claimed):
-                keep(mac)
-                return
-            if ip in active:
-                urgent_for(ip, mac)
-            own = block["origin"] is BlockOrigin.ALUCO
-            if own and not _remove(blocker, ip):
-                flag(mac, label, ip, "disconnect_unfinished")
-                return
-            with store.transaction():
-                deleted = store.delete_block(mac, ip, claimed["blocked_at"])
+            with writing():
+                claimed = {**block, "blocked_at": clock()}
+                if stuck or not store.swap_block(block, claimed):
+                    keep(mac)
+                    return
+                if ip in active:
+                    urgent_for(ip, mac)
+                own = block["origin"] is BlockOrigin.ALUCO
+                if own and not _remove(blocker, ip):
+                    flag(mac, label, ip, "disconnect_unfinished")
+                    return
+                with store.transaction():
+                    deleted = store.delete_block(mac, ip, claimed["blocked_at"])
             if deleted:
                 foreign = "foreign" if ip in active and not own else ""
                 if ip in active and in_networks(ip, exclude_nets):
@@ -620,7 +713,7 @@ def resync(
             return
         if ip not in active:
             if block["state"] is not BlockState.RELEASE_FAILED:
-                flag(mac, label, ip, "block_missing")
+                renew(mac, block, label)
                 return
             if not stuck:  # sonst muss erst auch die zweite Adresse weg sein
                 # Nicht mehr wirksam, aber vielleicht noch gespeichert.
@@ -695,7 +788,8 @@ def resync(
             current[_pause_key(mac)] = failed.isoformat()
 
         current.pop(_pause_key(mac), None)
-        outcome = _follow(store, blocker, block, device.ip, clock(), unsure)
+        with writing():
+            outcome = _follow(store, blocker, block, device.ip, clock(), unsure)
         if outcome == "failed":
             flag(mac, label, ip, "follow_failed", device.ip)
         elif outcome == "lost":
@@ -709,11 +803,26 @@ def resync(
     for mac, block in blocks.items():  # gilt weiter, egal wie die Prüfung in diesem Lauf endet
         if paused(mac, block):
             current[_pause_key(mac)] = reported[_pause_key(mac)]
+        if renewed(mac, block):
+            current[_renew_key(mac)] = reported[_renew_key(mac)]
     checked: set[str] = set()
+    wait: float | None = None
     try:
         for mac, block in blocks.items():
+            urgent = result.urgent
             try:
-                check(mac, block)
+                try:
+                    check(mac, block)
+                except LockBusy:  # warten, dann mit neuem Blick in den Alias von vorn
+                    result.urgent = urgent
+                    with _exclusive(blocker, wait):
+                        active = blocker.blocked()
+                        check(mac, block)
+            except LockBusy as e:
+                wait = 0.0  # in diesem Lauf nicht für jede weitere Sperre erneut warten
+                log.warning("Sperre von %s nicht geprüft: %s", mac, e)
+                result.failed += 1
+                continue
             except Exception:  # die übrigen Sperren trotzdem prüfen
                 log.exception("Sperre von %s ließ sich nicht prüfen", mac)
                 result.failed += 1
@@ -734,6 +843,44 @@ def _other_key(mac: str) -> str:
 def _pause_key(mac: str) -> str:
     """Kein Meldestand, sondern der Zeitpunkt des letzten unklaren Fehlschlags beim Nachführen."""
     return f"{mac}/pause"
+
+
+def _renew_key(mac: str) -> str:
+    """Kein Meldestand, sondern der Zeitpunkt, zu dem Aluco die Sperre neu eingetragen hat."""
+    return f"{mac}/renew"
+
+
+def _renew(
+    blocker: Blocker,
+    ip: str,
+    refusal: Callable[[], str | None],
+    on_attempt: Callable[[], None],
+) -> str | None:
+    """Eigene Adresse, die nur noch gespeichert ist, neu eintragen. Liefert, was dagegen sprach.
+
+    Erst entfernen, dann eintragen: Eine schon gespeicherte Adresse nur erneut einzutragen,
+    ändert die Konfiguration nicht (oder verdoppelt sie), und der nächste Abgleich der Firewall
+    nähme sie wieder aus der wirksamen Tabelle.
+    """
+    failed = str(_("Neu eintragen hat nicht geholfen"))
+    if ip in blocker.blocked():
+        return None  # wirkt inzwischen wieder
+    on_attempt()
+    try:
+        blocker.unblock(ip)
+        # Zwischen den Aufrufen kann das Gerät umgezogen oder geschützt worden sein.
+        problem = refusal()
+        if problem:
+            return problem
+        blocker.block(ip)
+        problem = refusal()
+        if problem:
+            _remove(blocker, ip)
+            return problem
+        return None if ip in blocker.blocked() else failed
+    except AdapterError as e:
+        log.warning("Sperre %s ließ sich nicht neu eintragen: %s", ip, e)
+        return failed
 
 
 def _remove_other(
@@ -911,6 +1058,13 @@ def _report(store: Any, mac: str, label: str, ip: str, kind: str, other: str, no
             "– in Aluco freigeben oder erneut trennen.",
             ip=ip,
         )
+        if other:
+            detail = _(
+                "IP {ip} ist nicht mehr wirksam gesperrt, war aber noch im Quarantäne-Alias "
+                "gespeichert. {reason}. Bitte in Aluco freigeben und bei Bedarf neu trennen.",
+                ip=ip,
+                reason=other,
+            )
     elif kind == "block_excluded":
         title = _("{label}: Sperre in einem ausgenommenen Netz", label=label)
         detail = _(

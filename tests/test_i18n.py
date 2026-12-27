@@ -26,6 +26,7 @@ TRANSLATED_MODULES = (
     "devices.py",
     "quarantine.py",
     "engine.py",
+    "filelock.py",
     "rules.py",
     "incidents.py",
     "dns_silence.py",

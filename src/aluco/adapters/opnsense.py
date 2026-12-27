@@ -20,12 +20,14 @@ import ipaddress
 import json
 import re
 import ssl
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import quote, urlsplit
 
 from aluco.adapters.base import AdapterError
+from aluco.filelock import FileLock
 from aluco.model import DeviceSighting, normalize_mac
 
 _ALIAS_RE = re.compile(r"^[A-Za-z0-9_]{1,31}$")
@@ -113,11 +115,19 @@ class OPNsense:
 
     name = "opnsense"
 
-    def __init__(self, client: Any, alias: str = "aluco_quarantine") -> None:
+    def __init__(
+        self, client: Any, alias: str = "aluco_quarantine", lock: FileLock | None = None
+    ) -> None:
         if not _ALIAS_RE.match(alias):
             raise AdapterError(f"Ungültiger Alias-Name: {alias!r}")
         self._client = client
         self._alias = alias
+        self._lock = lock
+
+    def exclusive(self, wait: float | None = None) -> AbstractContextManager[None]:
+        """Nur ein Ablauf von Aluco ändert den Alias. Überschneiden sich zwei Änderungen, können
+        gespeicherter und wirksamer Stand auseinanderlaufen; nacheinander passiert das nicht."""
+        return self._lock.hold(wait) if self._lock else nullcontext()
 
     @staticmethod
     def _check_ip(ip: str) -> str:
@@ -160,18 +170,20 @@ class OPNsense:
         # OPNsense hängt eine IP, die an erster Stelle des Alias steht, bei erneutem
         # alias_util/add ein zweites Mal an (array_search liefert 0). Darum nur hinzufügen,
         # wenn sie nicht schon wirksam gesperrt und gespeichert ist.
-        if ip in self.blocked() and ip in self._configured():
-            return
-        self._alias_call("add", ip)
+        with self.exclusive():
+            if ip in self.blocked() and ip in self._configured():
+                return
+            self._alias_call("add", ip)
 
     def unblock(self, ip: str) -> None:
         ip = self._check_ip(ip)
         # delete entfernt je Aufruf nur ein Vorkommen aus der Konfiguration – so oft
         # wiederholen, bis die IP auch nach einem Neuladen der Firewall nicht mehr gesperrt wäre.
-        for _ in range(10):
-            self._alias_call("delete", ip)
-            if ip not in self._configured():
-                return
+        with self.exclusive():
+            for _ in range(10):
+                self._alias_call("delete", ip)
+                if ip not in self._configured():
+                    return
         raise AdapterError(f"OPNsense: {ip} bleibt in der Alias-Konfiguration stehen")
 
     def blocked(self) -> set[str]:
