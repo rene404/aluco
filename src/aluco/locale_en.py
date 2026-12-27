@@ -213,7 +213,7 @@ EN: dict[str, str] = {
     "Entschieden: {list}": "Decided: {list}",
     "Offen: {n}": "Open: {n}",
     "Nichts offen": "Nothing open",
-    "Vom Internet getrennt: {n} Gerät(e)": "Cut off from the internet: {n} device(s)",
+    "Neue IPv4-Verbindungen gesperrt: {n} Gerät(e)": "New IPv4 connections blocked: {n} device(s)",
     "DNS: {total} Anfragen, {pct} % blockiert": "DNS: {total} queries, {pct} % blocked",
     "Laptops: {reporting} von {total} melden sich": "Laptops: {reporting} of {total} reporting",
     "{n} Sicherheitsgrundlage(n) aus": "{n} security setting(s) off",
@@ -232,8 +232,8 @@ EN: dict[str, str] = {
     "Gerät ansehen": "View device",
     "z. B. Besuch, Gastgerät": "e.g. visitor, guest device",
     "Trennen": "Disconnect",
-    "{label} ({ip}) wirklich vom Internet trennen? Freigeben geht im Gerätedetail.": (
-        "Really cut {label} ({ip}) off from the internet? You can release it on the device page."
+    "{label} ({ip}) wirklich trennen? Gesperrt werden neue IPv4-Verbindungen über die Firewall. Bestehende Verbindungen und IPv6 laufen weiter. Freigeben geht im Gerätedetail.": (
+        "Really disconnect {label} ({ip})? The firewall blocks new IPv4 connections. Existing connections and IPv6 keep working. You can release it on the device page."
     ),
     "Schutzliste oder Firmengerät – wird nie getrennt": (
         "Protected list or company device – never disconnected"
@@ -326,7 +326,7 @@ EN: dict[str, str] = {
     "Nach Stufe filtern": "Filter by trust level",
     "Laptop-Agent (osquery) aktiv": "Laptop agent (osquery) active",
     "Agent": "Agent",
-    "Getrennt – kein Internet": "Disconnected – no internet",
+    "Getrennt – neue IPv4-Verbindungen gesperrt": "Disconnected – new IPv4 connections blocked",
     "Nur passiv beobachtet – keine Aktivitätsdaten": "Observed passively only – no activity data",
     "Gast – Aluco prüft Anfragen nur gegen Bedrohungslisten und speichert keine Domains und keine DNS-Statistik.": (
         "Guest – Aluco only checks queries against threat lists and stores no domains "
@@ -382,8 +382,8 @@ EN: dict[str, str] = {
     ),
     "Gerät wieder freigegeben.": "Device released.",
     "Getrennt seit {when}": "Disconnected since {when}",
-    "IP {ip} ist in der Firewall gesperrt (kein Internet).": (
-        "IP {ip} is blocked in the firewall (no internet)."
+    "IP {ip} ist in der Firewall gesperrt: neue IPv4-Verbindungen. Bestehende Verbindungen und IPv6 laufen weiter.": (
+        "IP {ip} is blocked in the firewall: new IPv4 connections. Existing connections and IPv6 keep working."
     ),
     "{label} wieder freigeben?": "Release {label}?",
     "Freigeben": "Release",

@@ -967,7 +967,7 @@ def test_device_page_names_the_address_that_is_still_blocked(store: Store, path:
     client = TestClient(create_app(WebConfig(db_path=path, password="x" * 12), blocker=firewall))
     client.post("/login", data={"password": "x" * 12}, headers={"Origin": "http://testserver"})
     page = client.get(f"/devices/{MAC_A}").text
-    assert "kein Internet" in page and f"Auch IP {IP_A}" in page
+    assert "neue IPv4-Verbindungen" in page and f"Auch IP {IP_A}" in page
 
 
 def test_messages_stay_visible_for_unclassified_devices(store: Store) -> None:

@@ -468,8 +468,8 @@ def build_runner(cfg: Config, store: Store) -> Runner:
         # Ohne Abgleich bemerkt Aluco nicht, wenn ein anderes Gerät eine gesperrte IP bekommt.
         log.error(
             "%d Sperre(n) in der Datenbank werden nicht abgeglichen: Bekommt ein anderes Gerät "
-            "eine gesperrte IP, bleibt es ohne Meldung offline. %s setzen und die Sperren "
-            "freigeben.",
+            "eine gesperrte IP, sind auch dessen neue IPv4-Verbindungen gesperrt, ohne Meldung. "
+            "%s setzen und die Sperren freigeben.",
             len(blocks),
             "ALUCO_FIREWALL_WRITE=true"
             if cfg.firewall.enabled
