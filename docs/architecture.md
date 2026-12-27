@@ -16,7 +16,7 @@ Wi-Fi / mesh        access point only
 Devices  +  server (e.g. Raspberry Pi): AdGuard Home, NetAlertX, Aluco dashboard, MCP server
 ```
 
-**Limit:** Traffic between devices on the home network bypasses the firewall. A quarantine cuts a device off from the internet, not from the rest of the home network. Real isolation needs VLAN-capable access points (see [roadmap.md](roadmap.md)).
+**Limit:** Traffic between devices on the home network bypasses the firewall. A quarantine blocks new IPv4 connections of a device to the internet. It does not end existing connections, does not block IPv6 (see [opnsense.md](opnsense.md)), and does not separate the device from the rest of the home network. Real isolation needs VLAN-capable access points (see [roadmap.md](roadmap.md)).
 
 ## Principles
 

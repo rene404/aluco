@@ -638,7 +638,7 @@ def test_dashboard_disconnect_requires_firewall_and_confirmation(tmp_path: Path)
 
     page = client.get(f"/devices/{MAC_A}").text
     assert "Getrennt seit" in page and "Freigeben" in page and "style=" not in page
-    assert "Getrennt – kein Internet" in client.get("/devices").text
+    assert "Getrennt – neue IPv4-Verbindungen gesperrt" in client.get("/devices").text
     r = client.post(f"/devices/{MAC_A}/release", headers={"Origin": "http://testserver"})
     assert r.status_code == 303 and blocker.ips == set()
 

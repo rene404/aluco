@@ -23,11 +23,8 @@ COMPOSE = (ROOT / "compose.yaml").read_text(encoding="utf-8")
 
 # Liest der Code, bekommt der Container aber nicht – jeweils mit Grund.
 NOT_PASSED = {
-    "aluco": {
-        "ALUCO_DNS_SILENT_HOURS": "fehlt noch, es gilt der Standard",
-    },
+    "aluco": {},
     "aluco-web": {
-        "ALUCO_AGENT_DOH_EXTRA": "fehlt noch, es gilt der Standard",
         "ALUCO_AI_MAX_PER_RUN": "begrenzt nur die Läufe des Runners",
         "OPNSENSE_ARP": "die ARP-Tabelle liest nur der Runner",
     },
@@ -98,9 +95,18 @@ def test_every_documented_variable_is_used_in_compose() -> None:
     template = (ROOT / ".env.example").read_text(encoding="utf-8")
     documented = set(re.findall(r"^(?:# )?([A-Z][A-Z0-9_]*)=", template, re.MULTILINE))
     used = set(re.findall(r"\$\{([A-Z][A-Z0-9_]*)", COMPOSE))
-    known_missing = {"ALUCO_DNS_SILENT_HOURS", "ALUCO_AGENT_DOH_EXTRA"}
     assert "ALUCO_EXCLUDE_NETS" in documented
-    assert documented - used == known_missing
+    assert documented - used == set()
+
+
+@pytest.mark.parametrize("silent", ["", "12"])  # leer oder der Standard aus compose.yaml
+def test_settings_that_were_not_passed_keep_their_default(silent: str) -> None:
+    assert _environment("aluco")["ALUCO_DNS_SILENT_HOURS"] == "${ALUCO_DNS_SILENT_HOURS:-12}"
+    assert _environment("aluco-web")["ALUCO_AGENT_DOH_EXTRA"] == "${ALUCO_AGENT_DOH_EXTRA:-}"
+    runner = Config.from_env(RUNNER | {"ALUCO_DNS_SILENT_HOURS": silent})
+    assert runner == Config.from_env(RUNNER)
+    dashboard = WebConfig.from_env(DASHBOARD | {"ALUCO_AGENT_DOH_EXTRA": ""})
+    assert dashboard == WebConfig.from_env(DASHBOARD)
 
 
 def test_excluded_networks_reach_the_runner_unchanged() -> None:

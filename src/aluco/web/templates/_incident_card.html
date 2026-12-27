@@ -58,7 +58,7 @@
           {% elif firewall_enabled and d and d.can_disconnect and d.ip %}
           {# Eigenes hx-post: Sendet das Formular, übergeht htmx Rückfrage und Bestätigung am Knopf.
              "confirm" nie als Formularfeld: Sonst bestätigt jeder Knopf, und ohne JavaScript fragt niemand. #}
-          <button type="submit" name="status" value="disconnected" class="btn btn-danger" hx-post="/incidents/{{ i.id }}/status" hx-vals='{{ {"confirm": "ja", "ip": d.ip} | tojson }}' hx-confirm="{{ _('{label} ({ip}) wirklich vom Internet trennen? Freigeben geht im Gerätedetail.', label=d.label, ip=d.ip) }}">{{ _("Trennen") }}</button>
+          <button type="submit" name="status" value="disconnected" class="btn btn-danger" hx-post="/incidents/{{ i.id }}/status" hx-vals='{{ {"confirm": "ja", "ip": d.ip} | tojson }}' hx-confirm="{{ _('{label} ({ip}) wirklich trennen? Gesperrt werden neue IPv4-Verbindungen über die Firewall. Bestehende Verbindungen und IPv6 laufen weiter. Freigeben geht im Gerätedetail.', label=d.label, ip=d.ip) }}">{{ _("Trennen") }}</button>
           {% elif firewall_enabled and d and not d.can_disconnect %}
           <button type="button" class="btn btn-disabled" disabled title="{{ _('Schutzliste oder Firmengerät – wird nie getrennt') }}">{{ _("Trennen") }}</button>
           {% elif firewall_read_only %}
