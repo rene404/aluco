@@ -13,10 +13,11 @@ With OPNsense, Aluco can **block new IPv4 connections of a device to the interne
 ## Setup in OPNsense
 
 1. Create an **alias**: *Firewall → Aliases → +* · name `aluco_quarantine` · type **Host(s)** · content empty · save, then **Apply**.
-2. **Rule** on the LAN interface: *Firewall → Rules → LAN → +* · action **Block** · source: alias `aluco_quarantine` · destination: **any** except the Aluco server (otherwise Aluco no longer sees the device) · description "Aluco quarantine". Optionally a second rule before it that allows DNS to the Aluco server.
-   - **Move the rule before "Default allow LAN to any rule"**, then **Apply**. A new rule is placed after it and has no effect there. Entering sequence 1 is not enough: the default rule can have the same number.
+2. **Rule** on the LAN interface: *Firewall → Rules*, choose **LAN** in the interface filter, then **+** · interface **LAN** · action **Block** · source: alias `aluco_quarantine` · destination: **any** except the Aluco server (otherwise Aluco no longer sees the device) · description "Aluco quarantine". Optionally a second rule before it that allows DNS to the Aluco server.
+   - **Move the rule before every rule that allows traffic from the LAN**, including "Default allow LAN to any rule": tick the checkbox of the new rule, then press the arrow **Move rule before this rule** in the row of the first of these rules. Then **Apply**. A new rule is placed after the default rule and has no effect there. Entering sequence 1 is not enough: the default rule can have the same number.
+   - **Check floating and group rules as well.** OPNsense evaluates them before the rules of the LAN interface. If one of them allows traffic from the LAN, that traffic gets through in spite of the block. Change that rule, or create the block rule as a floating rule before it.
    - **Do not rely on the order in the rule list.** It can differ from the order OPNsense has loaded. Then the device stays online although Aluco shows it as disconnected.
-   - **Check it with a device of your own**, once Aluco is configured: disconnect it and make sure that it can no longer open *new* IPv4 connections, for example to a website it has not visited before. Then release it.
+   - **Test the rule** once Aluco is configured, see [Test the rule](#test-the-rule).
 3. **User for Aluco** with minimal privileges: *System → Access → Users → +* · name `aluco` · privileges (*Effective Privileges*): **Diagnostics: PF Table IP addresses** (add and remove entries in the alias), **Firewall: Aliases** (read the alias) and – for the ARP table – **Diagnostics: ARP Table**. *Firewall: Alias: Edit* is **not** needed. Then, for the user, under *API keys* **+** → the file with key and secret is downloaded.
 4. **Fingerprint** of the firewall certificate (OPNsense usually uses a self-signed one):
    ```sh
@@ -37,9 +38,24 @@ ALUCO_FIREWALL_WRITE=false          # true: Aluco may add and remove entries in 
 
 Then `docker compose up -d aluco aluco-web`.
 
-**Writing to the firewall is off by default.** With only the `OPNSENSE_*` settings, Aluco reads the ARP table and nothing else: it adds no entry to the alias, removes none, and does not check its blocks against the alias on each run. In the dashboard, **Disconnect** is disabled and **Release** is not shown; both say that `ALUCO_FIREWALL_WRITE` is off. The runner logs a warning at start. Set `ALUCO_FIREWALL_WRITE=true` only after you have checked the effect in a test network you are authorised to change (see *What the tests cover* below). Then **Disconnect** becomes active (with confirmation; it needs JavaScript in the browser). The confirmation applies to the address shown: if the device has a different address by then, Aluco refuses and you reload the page. Also, disconnected devices show **Release** in the device detail, and every run checks the blocks against the alias. A value other than `true`/`false` (or `1`/`0`, `yes`/`no`) stops the start.
+**Writing to the firewall is off by default.** With only the `OPNSENSE_*` settings, Aluco reads the ARP table and nothing else: it adds no entry to the alias, removes none, and does not check its blocks against the alias on each run. In the dashboard, **Disconnect** is disabled and **Release** is not shown; both say that `ALUCO_FIREWALL_WRITE` is off. The runner logs a warning at start. Leave `ALUCO_FIREWALL_WRITE=true` on only after you have tested the rule in a network you are authorised to change (see [Test the rule](#test-the-rule)). With it, **Disconnect** becomes active (with confirmation; it needs JavaScript in the browser). The confirmation applies to the address shown: if the device has a different address by then, Aluco refuses and you reload the page. Also, disconnected devices show **Release** in the device detail, and every run checks the blocks against the alias. A value other than `true`/`false` (or `1`/`0`, `yes`/`no`) stops the start.
 
 For read-only use, the API key needs only **Diagnostics: ARP Table**: that is the only call Aluco makes then. Without the alias privileges, the firewall itself refuses any change. This was tested with OPNsense 26.7: reading works, and every access to the alias is refused.
+
+### Test the rule
+
+Use a device of your own on which you can run `curl`:
+
+1. Set `ALUCO_FIREWALL_WRITE=true` for the test and run `docker compose up -d aluco aluco-web`.
+2. On the device, run this command. It must work before you disconnect the device:
+   ```sh
+   curl -4 --connect-timeout 10 https://example.com
+   ```
+   `-4` forces IPv4. Without it, the page can load over IPv6, which is not blocked, and the rule looks ineffective although it works. Do not test in a browser or an app: it can reuse an existing connection, which continues after disconnecting. Each `curl` command opens a new one.
+3. Disconnect the device in Aluco and run the command again. It must now fail. If it only says that the name could not be resolved, the DNS server was blocked; repeat the test with an IPv4 address that answered before.
+4. **Release** the device. The command must work again.
+
+If the command still works in step 3, the rule has no effect. Release the device first, because **Release** is not available while writing is off. Then set `ALUCO_FIREWALL_WRITE=false`, run `docker compose up -d aluco aluco-web` again, correct the rule and repeat the test. The test shows only this one kind of connection: rules that allow other ports or destinations must be checked in the rule list.
 
 **Blocks that already exist when writing is off** (for example after updating from 0.11 or earlier, where `OPNSENSE_URL` alone was enough). It is better to release them before the update, see [operations.md](operations.md#before-updating-from-0110-or-earlier):
 
@@ -62,7 +78,7 @@ For read-only use, the API key needs only **Diagnostics: ARP Table**: that is th
 - **Protection and blocks:** a disconnected device cannot be put on the protection list or marked as company device (dashboard and CLI refuse: "release first"; the dashboard then saves nothing from the form). Devices that are already both (from older versions) are reported, and their block is not moved to a new IP.
 - **Duplicate entries:** When an IP is added again, OPNsense may store it twice in the configuration, but removes only one entry when deleting. Aluco therefore only adds an IP that is not blocked yet, and when releasing it keeps deleting until the IP is also gone from the saved configuration – otherwise the device would be blocked again after the next firewall reload.
 - **TLS:** Aluco aborts before sending credentials if the certificate does not match the fingerprint.
-- If the ARP table is the only device source (without NetAlertX), a block follows its device to a new address only after the old entry has left the ARP table. OPNsense keeps it for **up to 20 minutes**. Until then the device is online with the new address.
+- If the ARP table is the only device source (without NetAlertX), a block follows its device to a new address only after the old entry has left the ARP table. OPNsense keeps it for **up to 20 minutes**; the time until the next run comes on top. Until then the device is online with the new address.
 - The API key is used by the runner (ARP; with `ALUCO_FIREWALL_WRITE=true` also checking the blocks) and the dashboard (disconnect/release, only with `ALUCO_FIREWALL_WRITE=true`) – with the privileges above it can only set entries in alias tables, read aliases and read the ARP table; it cannot create rules or aliases. OPNsense does not allow restricting it to the one alias: the privilege applies to the entries of all alias tables.
 
 ## Known limit: late entries after a timeout
@@ -79,7 +95,7 @@ In versions up to 0.11.0, a failed or repeated disconnect could leave an address
 
 The automated tests run against a simulated firewall alias, not against OPNsense, and send no packets. They check which addresses Aluco adds to or removes from the alias and when it refuses.
 
-In addition, Aluco 0.12.0 was tested **once** against a real **OPNsense 26.7 in a virtual machine**, with one test device and one other device on the LAN:
+In addition, Aluco 0.12.0 was tested **once** against a real **OPNsense 26.7 in a virtual machine**, with one test device and one other device on the LAN. The alias and the rule were created through the API, not in the web interface, and only the default rules existed besides them. The steps in the web interface above follow the official OPNsense documentation and have not been tried out. Results:
 
 - **Disconnect:** new IPv4 connections (TCP and UDP) were blocked; the other device was not affected. Existing connections continued, also after the firewall rules were reloaded, and IPv6 stayed open.
 - **Release:** new connections worked again after about a second, and the alias was empty.
