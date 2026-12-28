@@ -982,6 +982,16 @@ class Store:
             (json.dumps(counters, sort_keys=True, ensure_ascii=False), mac),
         )
 
+    def connection_first_seen(
+        self, mac: str, program: str, remote: str, port: int, protocol: str
+    ) -> datetime | None:
+        row = self._db.execute(
+            "SELECT first_seen FROM agent_connections WHERE device_mac = ? AND program = ? "
+            "AND remote = ? AND port = ? AND protocol = ?",
+            (mac, program, remote, port, protocol),
+        ).fetchone()
+        return _dt(row[0]) if row else None
+
     def record_connection(
         self, mac: str, program: str, remote: str, port: int, protocol: str, at: datetime
     ) -> bool:
