@@ -2,7 +2,7 @@
 
 Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions follow [SemVer](https://semver.org/).
 
-## [0.12.1] – 2026-12-27
+## [0.12.1] – 2026-12-28
 
 For installations that use Disconnect with OPNsense: a second firewall rule, and more reliable changes to the quarantine alias. The database schema does not change (v15).
 
