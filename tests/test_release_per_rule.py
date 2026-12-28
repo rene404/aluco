@@ -445,7 +445,7 @@ def test_status_change_without_its_incident_stays_hidden(store: Store, trust: Tr
     "tag",
     ["released", "block_missing", "block_protected", "block_released", "block_conflict",
      "release_failed", "disconnect_undone", "disconnect_unfinished", "follow_failed",
-     "move_unfinished"],
+     "move_unfinished", "block_renewed"],
 )  # fmt: skip
 def test_firewall_messages_stay_visible(store: Store, tag: str, trust: TrustLevel) -> None:
     _setup(store)

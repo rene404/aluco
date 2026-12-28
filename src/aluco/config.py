@@ -5,7 +5,7 @@ from __future__ import annotations
 import ipaddress
 import os
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from aluco.model import Severity
@@ -118,6 +118,11 @@ class FirewallSettings:
     arp: bool = True
     # Sperren und Freigeben in der Firewall nur mit ALUCO_FIREWALL_WRITE=true; sonst nur lesen.
     write: bool = False
+    # Dort liegt die Sperrdatei, mit der Runner und Dashboard nacheinander schreiben.
+    data_dir: Path | None = None
+
+    def with_data_dir(self, path: Path) -> FirewallSettings:
+        return replace(self, data_dir=path)
 
     @property
     def enabled(self) -> bool:

@@ -187,6 +187,8 @@ class Runner:
                     log.info("Getrenntes Gerät mit neuer IP nachgeführt: %s", change)
                 for change in sync.released:
                     log.info("Sperre aufgehoben, Adresse neu vergeben: %s", change)
+                for change in sync.renewed:
+                    log.info("Sperre war nicht mehr wirksam, neu eingetragen: %s", change)
                 for title in sync.warnings:
                     log.warning("Quarantäne: %s", title)
                 if sync.failed:
@@ -456,7 +458,7 @@ def build_runner(cfg: Config, store: Store) -> Runner:
     if cfg.netalertx_url:
         client = HttpJsonClient(cfg.netalertx_url, bearer_token=cfg.netalertx_token)
         device_sources.append(NetAlertX(client))
-    firewall = build_firewall(cfg.firewall)
+    firewall = build_firewall(cfg.firewall.with_data_dir(cfg.db_path.parent))
     if firewall is not None and cfg.firewall.arp:
         device_sources.append(firewall)
     if firewall is not None and not cfg.firewall.can_write:
@@ -538,6 +540,7 @@ def build_firewall(fw: FirewallSettings) -> Any:
     if not fw.enabled:
         return None
     from aluco.adapters.opnsense import OPNsense, OPNsenseClient
+    from aluco.filelock import FileLock
 
     client = OPNsenseClient(
         fw.url or "",
@@ -546,4 +549,7 @@ def build_firewall(fw: FirewallSettings) -> Any:
         ca_file=fw.ca_file,
         cert_sha256=fw.cert_sha256,
     )
-    return OPNsense(client, alias=fw.alias)
+    if fw.can_write and fw.data_dir is None:
+        raise ValueError("Schreiben in die Firewall braucht den Datenordner für die Sperre")
+    lock = FileLock(fw.data_dir / "firewall.lock") if fw.data_dir else None
+    return OPNsense(client, alias=fw.alias, lock=lock)
