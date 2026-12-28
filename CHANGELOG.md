@@ -2,7 +2,12 @@
 
 Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions follow [SemVer](https://semver.org/).
 
-## [Unreleased]
+## [0.12.1] – 2026-12-28
+
+For installations that use Disconnect with OPNsense: a second firewall rule, and more reliable changes to the quarantine alias. The database schema does not change (v15).
+
+- **If you use Disconnect, add the second rule in OPNsense yourself.** The update does not do this, and without the rule, new connections from the internet can still reach a disconnected device if a port forwarding or another rule allows them. The steps are under "Change an existing setup" in `docs/opnsense.md`; test the rules afterwards.
+- If you did not connect OPNsense, you do not have to do anything.
 
 ### Changed
 - **OPNsense guide: add a second firewall rule if you use Disconnect.** With the rule from the guide so far, new connections from the internet through a port forwarding or another permission still reach a disconnected device. The guide now has a second rule that blocks them over IPv4. See "Change an existing setup" in `docs/opnsense.md`. This is a change in OPNsense; updating Aluco does not add the rule. It is also needed to end existing connections by hand in OPNsense: without it, some of them can come back at once (see "End existing connections"). Existing connections and IPv6 are still not blocked.
@@ -333,6 +338,7 @@ First version: software for **stage 0** (inventory + DNS log without rebuilding 
 - Dashboard without built-in HTTPS – a reverse proxy with TLS is recommended.
 - NetAlertX scan and continuous operation on the Raspberry Pi not yet tested.
 
+[0.12.1]: https://github.com/rene404/aluco/releases/tag/v0.12.1
 [0.12.0]: https://github.com/rene404/aluco/releases/tag/v0.12.0
 [0.11.0]: https://github.com/rene404/aluco/releases/tag/v0.11.0
 [0.10.0]: https://github.com/rene404/aluco/releases/tag/v0.10.0
