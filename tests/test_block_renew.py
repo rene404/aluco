@@ -207,6 +207,29 @@ def test_killed_in_the_middle_is_not_mistaken_for_removed_by_hand(
     assert len(result.warnings) == 1 and "nicht geholfen" in _detail(store)
 
 
+def test_killed_at_the_second_block_keeps_the_attempt_of_the_first(
+    store: Store, firewall: Firewall, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Zwei verlorene Sperren in einem Lauf, Ende beim Entfernen der zweiten."""
+    disconnect(store, firewall, _known(store, MAC_B, IP_B), now=T0)
+    firewall.ips, firewall.saved = set(), {IP_A, IP_B}
+    firewall.calls.clear()
+    assert list(store.blocks()) == [MAC_A, MAC_B]
+    real, dead = store.set_cursor, []
+
+    def killed() -> None:
+        if firewall.calls[-1] == ("unblock", IP_B):
+            dead.append(1)
+            raise Crash
+
+    monkeypatch.setattr(store, "set_cursor", lambda *a: None if dead else real(*a))
+    firewall.after_unblock = killed
+    with pytest.raises(Crash):
+        resync(store, firewall, now=T0 + MINUTE)
+    saved = json.loads(store.cursor(SYNC_CURSOR) or "")
+    assert saved.keys() == {f"{MAC_A}/renew", f"{MAC_B}/renew"}
+
+
 def test_saving_the_attempt_keeps_the_state_of_other_blocks(
     store: Store, firewall: Firewall
 ) -> None:
@@ -216,15 +239,16 @@ def test_saving_the_attempt_keeps_the_state_of_other_blocks(
     for mac, ip in ((MAC_B, IP_B), (mac_c, ip_c)):
         disconnect(store, firewall, _known(store, mac, ip), now=T0)
     firewall.ips, firewall.saved = {IP_A, ip_c}, {IP_B}
-    old = {MAC_A: "block_missing", mac_c: "follow_failed", "00:00:5e:00:53:09": "block_missing"}
+    waiting = {mac_c: "follow_failed", f"{mac_c}/other": "move_unfinished"}
+    waiting |= {f"{mac_c}/pause": T0.isoformat(), f"{mac_c}/renew": T0.isoformat()}
+    old = {MAC_A: "block_missing", "00:00:5e:00:53:09": "block_missing"} | waiting
     store.set_cursor(SYNC_CURSOR, json.dumps(old))
     order = list(store.blocks())
     assert order.index(MAC_A) < order.index(MAC_B) < order.index(mac_c)
     saved: list[dict[str, Any]] = []
     firewall.before_unblock = lambda: saved.append(json.loads(store.cursor(SYNC_CURSOR) or ""))
     resync(store, firewall, now=T0 + MINUTE)
-    assert len(saved) == 1 and saved[0].keys() == {mac_c, f"{MAC_B}/renew"}
-    assert saved[0][mac_c] == "follow_failed"
+    assert len(saved) == 1 and saved[0].pop(f"{MAC_B}/renew") and saved[0] == waiting
 
 
 def test_attempt_that_cannot_be_saved_changes_nothing(
@@ -301,6 +325,18 @@ def test_urgency_from_before_waiting_does_not_remain(store: Store) -> None:
     fw.meanwhile = lambda: release(store, fw, MAC_A, now=T0 + MINUTE)
     fw_result = resync(store, fw, now=T0 + MINUTE)
     assert not fw_result.urgent and fw_result.released == fw_result.warnings == []
+
+
+def test_urgency_of_a_message_written_before_waiting_remains(store: Store) -> None:
+    fw = _busy(store, turn=2)
+    store._db.execute("UPDATE blocks SET other_ip = ?, other_origin = 'aluco'", (IP_B,))
+    _seen(store, MAC_B, IP_B, T0 + MINUTE)
+    store._db.execute("UPDATE devices SET protected = 1 WHERE mac = ?", (MAC_B,))
+    fw.ips, fw.saved = {IP_B}, {IP_A}
+    fw.before_unblock = _raise(AdapterError("Zeitüberschreitung"))
+    fw.meanwhile = lambda: store._db.execute("UPDATE devices SET protected = 0") and None
+    result = resync(store, fw, now=T0 + MINUTE)
+    assert _events(store, "move_unfinished") == 1 and result.urgent
 
 
 @pytest.mark.parametrize("what", ["wirkt-wieder", "vermerk-geändert"])
