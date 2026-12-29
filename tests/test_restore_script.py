@@ -290,6 +290,27 @@ def test_restore_works_when_the_current_settings_are_wrong(tmp_path: Path) -> No
     assert "STAND=gesichert" in (server.repo / ".env").read_text()
 
 
+@pytest.mark.skipif(os.getuid() == 0, reason="root darf alles lesen")
+def test_unreadable_settings_are_an_error_while_everything_runs(tmp_path: Path) -> None:
+    server = Server(tmp_path)
+    (server.repo / ".env").chmod(0)
+    done = server.restore(archive(tmp_path))
+    assert done.returncode == 1 and ".env ist für diesen Benutzer nicht lesbar" in done.stderr
+    assert "Dienste wurden nicht gestoppt" in done.stderr
+    assert server.calls_made == []  # auch kein "docker compose stop"
+    assert server.old() == [] and list(server.repo.glob(".env.vor-restore-*")) == []
+    assert value(server.data / "aluco" / "aluco.db") == "alt"
+
+
+def test_restore_works_without_current_settings(tmp_path: Path) -> None:
+    server = Server(tmp_path)
+    (server.repo / ".env").unlink()
+    done = server.restore(archive(tmp_path))
+    assert done.returncode == 0, done.stderr
+    assert "STAND=gesichert" in (server.repo / ".env").read_text()
+    assert list(server.repo.glob(".env.vor-restore-*")) == []
+
+
 def test_a_failed_start_names_the_previous_data(tmp_path: Path) -> None:
     server = Server(tmp_path)
     done = server.restore(archive(tmp_path), "up")
