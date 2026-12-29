@@ -50,7 +50,8 @@ if as_root_in_container "$DATA_DIR" test -f "$(abspath "$DATA_DIR/aluco/aluco.db
 fi
 
 # 2) Archiv: live genutzte SQLite-Dateien von Aluco auslassen (stattdessen der Snapshot),
-#    Zwischenspeicher der Bedrohungslisten ebenfalls (wird neu geladen).
+#    Zwischenspeicher der Bedrohungslisten und der neu registrierten Domains ebenfalls: Sie
+#    werden neu geladen, und tar bräche ab, wenn sich dort beim Packen eine Datei ändert.
 #    Gepackt wird als root im Container (Dateien gehören verschiedenen Benutzern),
 #    das Archiv selbst gehört dem aufrufenden Benutzer.
 files=("$DATA_DIR")
@@ -60,6 +61,7 @@ as_root_in_container "$DATA_DIR" tar -czf - \
   --exclude="$DATA_DIR/aluco/aluco.db-wal" \
   --exclude="$DATA_DIR/aluco/aluco.db-shm" \
   --exclude="$DATA_DIR/aluco/threatintel" \
+  --exclude="$DATA_DIR/aluco/nrd" \
   "${files[@]}" >"$ARCHIVE.part"
 mv "$ARCHIVE.part" "$ARCHIVE"
 chmod 600 "$ARCHIVE"
