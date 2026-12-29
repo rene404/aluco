@@ -10,7 +10,7 @@ ALUCO_BACKUP_KEEP=14 scripts/backup.sh /mnt/usb/aluco
 ```
 
 - Runs **while in operation** – no DNS outage. The Aluco database is copied consistently with the SQLite online backup (works with any Aluco version, including before an update).
-- Contains `data/` (Aluco, AdGuard, NetAlertX, Caddy certificates), `.env` and `compose.override.yaml` if present. The threat list cache is left out.
+- Contains `data/` (Aluco, AdGuard, NetAlertX, Caddy certificates), `.env` and `compose.override.yaml` if present. The downloaded lists (threat lists and newly registered domains) are left out; Aluco downloads them again after a restore, which needs internet access.
 - Runs as a **normal user with Docker access** (no sudo): the data belongs to different users (AdGuard root, NetAlertX 20211, Aluco and Caddy 10001), so packing runs as root in a short-lived container from the `aluco:local` image without network. The archive itself belongs to you.
 - Archives are readable by the owner only (`600`). They contain **passwords, tokens and the private key of the HTTPS certificate authority** – store them off-site only encrypted.
 

@@ -24,7 +24,7 @@ In the dashboard, the device detail shows a **Laptop** section.
 
 If someone or something switches the agent off, Aluco just sees nothing more. An alarm for this is available, but **off by default**, because it has not been tested with a sleeping laptop yet.
 
-To turn it on, set `ALUCO_AGENT_SILENT_HOURS=24` in `.env` (allowed: 1 to 720 hours) and run `docker compose up -d aluco`. `0` turns it off again: there are no new incidents and alerts, and an incident that is already open stays until the agent reports again, is removed, or you close the incident.
+To turn it on, set `ALUCO_AGENT_SILENT_HOURS=24` in `.env` (allowed: 1 to 720 hours) and run `docker compose up -d aluco`. `0` turns it off again: there are no new incidents. An alert that is already queued is still sent, but none is added for open incidents. An incident that is already open stays until the agent reports again, is removed or set up again, or you close the incident.
 
 With the alarm on, Aluco reports "Laptop: agent not reporting" (medium) if all of this is true:
 
