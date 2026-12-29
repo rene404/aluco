@@ -26,10 +26,14 @@ grep -qx caddy <<<"$(docker compose --profile https ps --services --status runni
 echo "1/5 Sicherung …"
 code=0
 scripts/backup.sh || code=$?
-# 3: Aluco lief noch nie. Dann nicht abbrechen, sonst ließe sich ein Fehler, wegen dem es nicht
-# startet, nicht per Update beheben.
-if [[ $code == 3 ]]; then
-  echo "    Weiter ohne Sicherung: Es gibt noch keine Aluco-Daten."
+# 3: keine Datenbank im Datenordner. Meist ist es der falsche Ordner; nur wer weiß, dass Aluco noch
+# nie lief, soll ohne Sicherung weitermachen können.
+if [[ $code == 3 && "${ALUCO_UPDATE_WITHOUT_BACKUP:-}" == 1 ]]; then
+  echo "    Weiter ohne Sicherung (ALUCO_UPDATE_WITHOUT_BACKUP=1)."
+elif [[ $code == 3 ]]; then
+  echo "update: abgebrochen, nichts geändert. Nur wenn Aluco hier noch nie lief:" \
+    "ALUCO_UPDATE_WITHOUT_BACKUP=1 scripts/update.sh $TARGET" >&2
+  exit 3
 elif [[ $code != 0 ]]; then
   exit "$code"
 fi

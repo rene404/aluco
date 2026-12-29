@@ -160,7 +160,7 @@ def test_a_backup_of_a_linked_data_folder_is_refused(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     ("case", "code", "message"),
     [
-        ("never_started", 3, "noch keine Aluco-Datenbank"),
+        ("no_database", 3, "Ist das Laufwerk eingehängt"),
         ("running", 1, "Stimmt ALUCO_DATA_DIR?"),
         ("linked_folder", 1, "symbolischer Link"),
         ("lost_while_packing", 1, "nicht im Archiv gelandet"),
@@ -192,6 +192,8 @@ exec {shutil.which("tar")} "$@"
         tmp_path, "./data", RUNNING="1" if case in ("running", "copied_elsewhere") else "0"
     )
     assert done.returncode == code and message in done.stderr
+    if code == 3:
+        assert f"In {aluco} liegt keine Aluco-Datenbank" in done.stderr
     assert "Sicherung:" not in done.stdout
     assert list((tmp_path / "backups").iterdir()) == []
 
@@ -248,3 +250,14 @@ def test_the_data_folder_is_read_like_compose_does(
         assert done.returncode == 1 and "(aus .env)" in done.stderr and "../" in done.stderr
     else:
         assert (done.returncode, done.stdout) == (0, expected + "\n")
+
+
+@pytest.mark.skipif(os.getuid() == 0, reason="root darf alles lesen")
+def test_unreadable_settings_are_an_error(tmp_path: Path) -> None:
+    """Sonst gälte ``./data``, obwohl in der Datei ein anderer Ordner steht."""
+    _prepare(tmp_path)
+    (tmp_path / ".env").write_text("ALUCO_DATA_DIR=/srv/aluco\n")
+    (tmp_path / ".env").chmod(0)
+    done = _start(tmp_path, "")
+    assert done.returncode == 1 and ".env ist für diesen Benutzer nicht lesbar" in done.stderr
+    assert not (tmp_path / "backups").exists()

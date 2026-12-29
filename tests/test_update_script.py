@@ -59,7 +59,7 @@ def _images() -> dict[str, str]:
 
 
 def _update(
-    tmp_path: Path, https: bool, fail: str = "", backup: int = 0
+    tmp_path: Path, https: bool, fail: str = "", backup: int = 0, without: str = ""
 ) -> tuple[subprocess.CompletedProcess[str], list[str]]:
     scripts, fakes = tmp_path / "scripts", tmp_path / "bin"
     scripts.mkdir()
@@ -86,6 +86,7 @@ def _update(
         "SERVICES": "\n".join(services),
         "FAIL": fail,
         "BACKUP": str(backup),
+        "ALUCO_UPDATE_WITHOUT_BACKUP": without,
     }
     done = subprocess.run(  # noqa: S603 – eigenes Skript mit Attrappen
         [BASH, str(scripts / "update.sh")], env=env, capture_output=True, text=True, timeout=60
@@ -125,9 +126,20 @@ def test_update_stops_when_the_backup_fails(tmp_path: Path) -> None:
     assert not any("git fetch" in c for c in calls)
 
 
-def test_update_goes_on_when_there_is_nothing_to_back_up_yet(tmp_path: Path) -> None:
-    done, _ = _update(tmp_path, https=True, backup=3)
-    assert done.returncode == 0 and "Weiter ohne Sicherung" in done.stdout
+def test_update_stops_when_there_is_no_database_to_back_up(tmp_path: Path) -> None:
+    """Meist fehlt das Laufwerk oder ``ALUCO_DATA_DIR`` ist falsch: Daten gibt es dann doch."""
+    done, calls = _update(tmp_path, https=True, backup=3)
+    assert done.returncode == 3 and "nichts geändert" in done.stderr
+    assert "ALUCO_UPDATE_WITHOUT_BACKUP=1 scripts/update.sh main" in done.stderr
+    assert not any("git fetch" in c or " up " in c for c in calls)
+
+
+@pytest.mark.parametrize(("backup", "code"), [(3, 0), (1, 1)])
+def test_update_without_backup_only_on_request(tmp_path: Path, backup: int, code: int) -> None:
+    """Die Angabe gilt nur für eine fehlende Datenbank, nicht für eine gescheiterte Sicherung."""
+    done, _ = _update(tmp_path, https=True, backup=backup, without="1")
+    assert done.returncode == code
+    assert ("Weiter ohne Sicherung" in done.stdout) is (code == 0)
 
 
 def test_update_fails_when_the_dashboard_is_not_healthy(tmp_path: Path) -> None:

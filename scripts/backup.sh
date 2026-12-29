@@ -6,7 +6,8 @@
 # ACHTUNG: Das Archiv enthält Passwörter, Tokens und den privaten Schlüssel der
 # HTTPS-Zertifizierungsstelle – nur verschlüsselt außer Haus lagern.
 # Ohne Aluco-Datenbank gibt es keine Sicherung, denn restore.sh könnte sie nicht zurückspielen.
-# Rückgabewert 3: Aluco lief noch nie, es gibt noch keine Datenbank.
+# Rückgabewert 3: Im Datenordner liegt keine, und Aluco läuft nicht. Entweder lief es noch nie, oder
+# der Ordner ist der falsche (Laufwerk nicht eingehängt, ALUCO_DATA_DIR falsch).
 # Täglich per cron, z. B.:  30 3 * * *  cd /opt/aluco && scripts/backup.sh >/dev/null
 set -euo pipefail
 
@@ -77,8 +78,8 @@ elif [[ $state != da && $running == 1 ]]; then
   echo "backup: Aluco läuft, aber in $DATA_DIR/aluco ist keine Datenbank. Stimmt ALUCO_DATA_DIR?" >&2
   exit 1
 elif [[ $state != da ]]; then
-  echo "backup: Es gibt noch keine Aluco-Datenbank in $DATA_DIR/aluco. Sie entsteht beim ersten" \
-    "Start: docker compose up -d aluco" >&2
+  echo "backup: In $(abspath "$DATA_DIR/aluco") liegt keine Aluco-Datenbank." >&2
+  echo "  Ist das Laufwerk eingehängt, und stimmt ALUCO_DATA_DIR in .env?" >&2
   exit 3
 fi
 snapshot_made=1
