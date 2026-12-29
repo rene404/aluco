@@ -316,8 +316,9 @@ class Config:
     exclude_nets: tuple[Network, ...] = ()
     # #82: so viele volle Stunden ohne DNS-Anfrage über AdGuard → Vorfall; 0 = aus
     dns_silent_hours: int = 12
-    # Agent eines benutzten Laptops berichtet so viele Stunden nicht → Vorfall; 0 = aus
-    agent_silent_hours: int = 24
+    # Agent eines benutzten Laptops berichtet so viele Stunden nicht → Vorfall; 0 = aus.
+    # Standardmäßig aus, bis das Verhalten schlafender Laptops gemessen ist (Empfehlung: 24).
+    agent_silent_hours: int = 0
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> Config:
@@ -372,7 +373,7 @@ class Config:
             language=_language(opt("ALUCO_LANGUAGE")),
             exclude_nets=parse_networks(opt("ALUCO_EXCLUDE_NETS")),
             dns_silent_hours=integer("ALUCO_DNS_SILENT_HOURS", 12, 0),
-            agent_silent_hours=integer("ALUCO_AGENT_SILENT_HOURS", 24, 0),
+            agent_silent_hours=integer("ALUCO_AGENT_SILENT_HOURS", 0, 0),
         )
         if cfg.agent_silent_hours > 720:
             raise ConfigError("ALUCO_AGENT_SILENT_HOURS muss 0 (aus) oder 1 bis 720 sein")

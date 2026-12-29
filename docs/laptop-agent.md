@@ -12,7 +12,7 @@ Every 10 minutes, the agent runs fixed, **read-only** [osquery](https://osquery.
 | Firewall, FileVault, Gatekeeper, SIP | a basic security setting is off – resolved automatically as soon as it is back on | medium/high |
 | Data volume per program (opt-in, see below) | a program uploads more than `ALUCO_AGENT_UPLOAD_MB` within one hour | medium |
 | DNS past AdGuard (opt-in, see below) | at home, a program resolves names without AdGuard | medium |
-| Agent not reporting (see below) | the laptop is in use at home, but its agent has not reported for more than `ALUCO_AGENT_SILENT_HOURS` hours – resolved automatically with the next report | medium |
+| Agent not reporting (off by default, see below) | the laptop is in use at home, but its agent has not reported for more than `ALUCO_AGENT_SILENT_HOURS` hours – resolved automatically with the next report | medium |
 
 The **first report only learns** (everything present counts as known) – separately for open ports, autostart entries and logins: each kind is learned with the first report that contains at least one entry of it. Empty or partial reports (e.g. osquery without permissions yet) therefore do not end the learning for the other kinds. Only for a kind that stays empty for good is its very first entry learned without a report.
 
@@ -22,9 +22,13 @@ In the dashboard, the device detail shows a **Laptop** section.
 
 ### Agent not reporting
 
-If someone or something switches the agent off, Aluco would otherwise just see nothing more. Aluco reports "Laptop: agent not reporting" (medium) if all of this is true:
+If someone or something switches the agent off, Aluco just sees nothing more. An alarm for this is available, but **off by default**, because it has not been tested with a sleeping laptop yet.
 
-- The last report, or setting up the agent if that was later, is more than `ALUCO_AGENT_SILENT_HOURS` hours ago (default 24, at most 720, `0` = off).
+To turn it on, set `ALUCO_AGENT_SILENT_HOURS=24` in `.env` (allowed: 1 to 720 hours) and run `docker compose up -d aluco`. `0` turns it off again: there are no new incidents and alerts, and an incident that is already open stays until the agent reports again, is removed, or you close the incident.
+
+With the alarm on, Aluco reports "Laptop: agent not reporting" (medium) if all of this is true:
+
+- The last report, or setting up the agent if that was later, is more than `ALUCO_AGENT_SILENT_HOURS` hours ago.
 - The laptop is `known` and online, and its address is confirmed.
 - The laptop itself sent at least 30 DNS queries through AdGuard in each of the last 3 full hours. A laptop that is off or away therefore does not trigger it.
 

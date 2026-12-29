@@ -419,6 +419,19 @@ def test_laptop_really_silent_is_still_pushed_after_waiting_again(two: Store) ->
     assert _pushed(two) == set(everyone)
 
 
+def test_switched_off_nothing_new_is_pushed_and_open_incidents_stay(two: Store) -> None:
+    """Der zurückgehaltene Vorfall würde sonst nach dem Ignorieren des ersten nachgemeldet."""
+    _both_silent(two)
+    pushed = _pushed(two)
+    [first] = [i for i in _all(two) if i.device_mac in pushed]
+    IncidentService(two).transition(first.id or 0, S.IGNORED, at=NOW)
+    for hours in range(1, 7):
+        now = NOW + hours * HOUR
+        _use(two, now, MAC_A, MAC_B)
+        assert _check(two, now, None) == []
+    assert _pushed(two) == pushed and sorted(_status(two)) == [S.IGNORED, S.NEW]
+
+
 def test_held_back_laptop_already_looked_at_is_not_pushed(two: Store) -> None:
     _both_silent(two)
     [held] = [i for i in _all(two) if i.device_mac not in _pushed(two)]
@@ -500,20 +513,27 @@ def test_runner_switched_off_still_resolves(silent: Store) -> None:
     assert _status(silent) == [S.RESOLVED]
 
 
-@pytest.mark.parametrize(("hours", "rules"), [("0", []), ("24", ["agent_silent"])])
+@pytest.mark.parametrize(
+    ("hours", "rules"),
+    [(None, []), ("", []), ("0", []), ("24", ["agent_silent"])],
+    ids=["standard", "leer", "aus", "24"],
+)
 def test_setting_reaches_the_runner(
-    silent: Store, tmp_path: Path, hours: str, rules: list[str]
+    silent: Store, tmp_path: Path, hours: str | None, rules: list[str]
 ) -> None:
-    """``0`` heißt aus, nicht "sofort"."""
+    """Ohne Angabe ist der Alarm aus. ``0`` heißt aus, nicht "sofort"."""
     env = {
         "ADGUARD_URL": "http://192.0.2.5", "ADGUARD_USER": "aluco", "ADGUARD_PASSWORD": "pw",
-        "ALUCO_AGENT_SILENT_HOURS": hours, "ALUCO_DB_PATH": str(tmp_path / "aluco.db"),
+        "ALUCO_DB_PATH": str(tmp_path / "aluco.db"),
         "ALUCO_THREAT_FEEDS": "off", "ALUCO_NRD_FEEDS": "off",  # nichts herunterladen
     }  # fmt: skip
+    if hours is not None:
+        env["ALUCO_AGENT_SILENT_HOURS"] = hours
     runner = build_runner(Config.from_env(env), silent)
     runner._device_sources, runner._dns_sources = [Net(NOW)], [Dns()]
     summary = runner.run_once(now=NOW)
     assert [i.rule for i in summary.result.alerts] == rules
+    assert [i.rule for i in _all(silent)] == rules
 
 
 def test_explanation_names_harmless_causes(silent: Store) -> None:

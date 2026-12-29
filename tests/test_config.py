@@ -56,8 +56,9 @@ def test_invalid_config(env: dict[str, str], message: str) -> None:
 
 
 def test_agent_silent_hours() -> None:
-    assert Config.from_env(BASE).agent_silent_hours == 24
-    for raw in ("0", "1", "720"):
+    # Aus, bis jemand den Alarm bewusst einschaltet.
+    assert Config().agent_silent_hours == Config.from_env(BASE).agent_silent_hours == 0
+    for raw in ("0", "1", "24", "720"):
         cfg = Config.from_env(BASE | {"ALUCO_AGENT_SILENT_HOURS": raw})
         assert cfg.agent_silent_hours == int(raw)
 

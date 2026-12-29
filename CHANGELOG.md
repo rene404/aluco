@@ -5,7 +5,7 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versio
 ## [Unreleased]
 
 ### Added
-- **Aluco reports when a laptop agent falls silent.** If a laptop is in use at home but its agent has not reported for more than 24 hours, there is an incident "Laptop: agent not reporting" (medium). It resolves itself with the next report. If several laptops fall silent together, there is only one push alert; a laptop that stays silent after the others are back gets its own. Change the time with `ALUCO_AGENT_SILENT_HOURS`, `0` turns it off. How a sleeping Mac behaves has not been measured yet; see "Agent not reporting" in `docs/laptop-agent.md`.
+- **Aluco can report when a laptop agent falls silent (off by default).** Turn it on with `ALUCO_AGENT_SILENT_HOURS=24` in `.env`. If a laptop is then in use at home but its agent has not reported for more than 24 hours, there is an incident "Laptop: agent not reporting" (medium). It resolves itself with the next report. If several laptops fall silent together, there is only one push alert; a laptop that stays silent after the others are back gets its own. It is off because the behavior of a sleeping Mac has not been measured yet; see "Agent not reporting" in `docs/laptop-agent.md`.
 - **The weekly report counts unclassified devices:** how many devices seen in the last 7 days have not been classified for more than 24 hours. There is no line if there are none. The overview in the dashboard shows the same line.
 
 ### Changed
