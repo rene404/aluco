@@ -56,6 +56,11 @@ finish() {
 trap finish EXIT
 exit_on_signals
 lock_installation
+# Compose liest sie beim Stoppen, und sie wird danach kopiert: nicht erst dann daran scheitern.
+if [[ -e .env && ! -r .env ]]; then
+  echo "restore: .env ist für diesen Benutzer nicht lesbar" >&2
+  exit 1
+fi
 
 # --- 1. Prüfen, solange alles läuft ---------------------------------------------
 # Archiv ganz lesen (auch die Prüfsumme am Ende). Liefert den Namen des Datenordners darin: Bei

@@ -2,13 +2,20 @@
 
 Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions follow [SemVer](https://semver.org/).
 
-## [Unreleased]
+## [0.13.1] – 2026-12-29
+
+More reliable backup and restore. Nothing changes in Aluco itself, and the database schema stays the same (v15).
+
+- **If your data folder is a symbolic link, your existing backups contain no data.** Enter the target of the link as `ALUCO_DATA_DIR` in `.env` before you update.
+- **The update to 0.13.1 itself still makes its backup with the old script.** Run `scripts/backup.sh` once after the update.
+- If `ALUCO_DATA_DIR` in `.env` has quotes, `~`, `$` or a comment behind it, write it without them; otherwise backup, restore and the next update stop.
+- Otherwise you do not have to do anything, unless Aluco cannot write to its database after an earlier restore (see "Fixed").
 
 ### Changed
 - **`scripts/restore.sh` checks the backup before it stops the services.** It unpacks the archive next to the data folder first. If the archive is damaged, contains no Aluco database or invalid settings, or if there is not enough space, it stops there and everything keeps running. If something fails or you interrupt it later, it says where the previous data is and how to start the services again. An archive without an Aluco database is now refused. The previous `compose.override.yaml` is kept as well.
-- **`scripts/backup.sh` reports success only if the Aluco database is in the archive.** Before, it did so without any data if the data folder was a symbolic link; enter the target of the link as `ALUCO_DATA_DIR` instead. If there is no database in the data folder, for example because the drive is not mounted, the script names the folder (exit code 3), and `scripts/update.sh` stops before it changes anything. If Aluco has never run, you can update without a backup: `ALUCO_UPDATE_WITHOUT_BACKUP=1 scripts/update.sh`. **If your data folder is a link, your existing backups contain no data.**
+- **`scripts/backup.sh` reports success only if the Aluco database is in the archive.** Before, it did so without any data if the data folder was a symbolic link; enter the target of the link as `ALUCO_DATA_DIR` instead. If there is no database in the data folder, for example because the drive is not mounted, the script names the folder (exit code 3), and `scripts/update.sh` stops before it changes anything. If Aluco has never run, you can update without a backup: `ALUCO_UPDATE_WITHOUT_BACKUP=1 scripts/update.sh`.
 - Only one backup or restore runs at a time; a second one waits. Before, two at once could produce an archive without the database.
-- The backup and restore scripts refuse an `ALUCO_DATA_DIR` that Docker Compose reads differently than they do (quotes, `~`, `$` or a comment behind it), and stop if they cannot read `.env`.
+- The backup, restore and update scripts refuse an `ALUCO_DATA_DIR` that Docker Compose reads differently than they do (quotes, `~`, `$` or a comment behind it), and stop if they cannot read `.env`. `restore.sh` does so before it stops any service.
 
 ### Fixed
 - **After a restore, Aluco could not write to its database if `aluco` was not running during the backup** (stopped or restarting again and again). The dashboard worked, but every run failed. `restore.sh` now corrects the owner, also for existing archives. If you are affected now: `sudo chown 10001:10001 data/aluco/aluco.db`, then `docker compose restart aluco aluco-web`.
@@ -375,6 +382,7 @@ First version: software for **stage 0** (inventory + DNS log without rebuilding 
 - Dashboard without built-in HTTPS – a reverse proxy with TLS is recommended.
 - NetAlertX scan and continuous operation on the Raspberry Pi not yet tested.
 
+[0.13.1]: https://github.com/rene404/aluco/releases/tag/v0.13.1
 [0.13.0]: https://github.com/rene404/aluco/releases/tag/v0.13.0
 [0.12.1]: https://github.com/rene404/aluco/releases/tag/v0.12.1
 [0.12.0]: https://github.com/rene404/aluco/releases/tag/v0.12.0
