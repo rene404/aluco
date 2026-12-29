@@ -100,6 +100,8 @@ OPEN_STATUSES = frozenset({IncidentStatus.NEW, IncidentStatus.INVESTIGATING})
 # Jede Regel erklärt hier, ob ihre Vorfälle Verhalten eines Geräts verraten (Domains,
 # Programme, Pfade, Verbindungen, Anmeldungen). Solche Vorfälle werden gelöscht, sobald ein
 # Gerät als Firmengerät markiert wird, und für Firmengeräte nie angezeigt (#112).
+# Was hier fehlt, stammt von einem neueren Stand. Was es verrät, ist offen: Es gilt für jede
+# Einstufung als nicht freigegeben und wird mit den Verhaltensdaten gelöscht.
 # Neue Regel → hier eintragen; tests/test_devices.py schlägt sonst fehl.
 RULE_HOLDS_BEHAVIOUR: dict[str, bool] = {
     "new_device": False,  # nur: Gerät ist neu im Netz (Inventar, auch bei Firmengeräten)
@@ -115,6 +117,7 @@ RULE_HOLDS_BEHAVIOUR: dict[str, bool] = {
     "agent_dns_bypass": True,  # verrät, ob und wann ein Gerät DNS nutzt
 }
 BEHAVIOUR_RULES = frozenset(r for r, holds in RULE_HOLDS_BEHAVIOUR.items() if holds)
+HARMLESS_RULES = frozenset(RULE_HOLDS_BEHAVIOUR) - BEHAVIOUR_RULES
 
 
 class BlockOrigin(StrEnum):

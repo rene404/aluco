@@ -13,7 +13,7 @@ from enum import StrEnum
 from typing import Any
 
 from aluco.i18n import _
-from aluco.model import BEHAVIOUR_RULES, Device, TrustLevel, address_confirmed
+from aluco.model import BEHAVIOUR_RULES, HARMLESS_RULES, Device, TrustLevel, address_confirmed
 
 
 class Action(StrEnum):
@@ -78,10 +78,12 @@ def may_use(device: Device | None, rule: str) -> bool:
     Ein Vorfall zu Verhalten nennt Domains oder Programme. Maßgeblich ist die Einstufung im
     Moment der Verwendung: Nach einer Herabstufung gilt für gespeicherte Vorfälle dasselbe wie
     für neue. Ohne bekanntes Gerät gibt es keine Freigabe. Push und KI brauchen zusätzlich
-    die Freigabe des Geräts (``PUSH_DETAIL``, ``AI``).
+    die Freigabe des Geräts (``PUSH_DETAIL``, ``AI``). Eine unbekannte Regel ist gesperrt.
     """
-    if rule not in BEHAVIOUR_RULES:
+    if rule in HARMLESS_RULES:
         return True  # z. B. "Neues Gerät": nur Inventar
+    if rule not in BEHAVIOUR_RULES:
+        return False
     return device is not None and allows(device, _rule_action(rule))
 
 

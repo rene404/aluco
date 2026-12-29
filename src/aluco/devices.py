@@ -9,7 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 
 from aluco.i18n import _
-from aluco.model import BEHAVIOUR_RULES, Device, EventKind, TrustLevel, normalize_mac
+from aluco.model import Device, EventKind, TrustLevel, normalize_mac
 from aluco.store import Store
 
 
@@ -74,7 +74,7 @@ def _delete_behaviour(store: Store, mac: str) -> tuple[int, int]:
     """Alles löschen, was Verhalten zeigt. Gibt (Domains, Vorfälle) zurück."""
     domains = store.delete_device_domains(mac)
     store.delete_device_assessments(mac)  # Bewertungen nennen Verhalten
-    incidents = store.delete_incidents(mac, BEHAVIOUR_RULES)
+    incidents = store.delete_behaviour_incidents(mac)
     store.delete_device_stats(mac)
     store.delete_agent_data(mac)
     # Vorfall-Ereignisse nennen z. B. angefragte Domains → ebenfalls entfernen.
