@@ -506,7 +506,9 @@ def _check_bypasses(
     Kam der Bericht von der Heimadresse des Laptops (``direct``), ist es belegt. Sonst, z. B. über
     ein VPN, entscheiden die Sichtungen im Netz: Sie müssen vor und nach der Messung ohne größere
     Lücke liegen. So lange bleibt die Verbindung vorgemerkt; Rückgabe ist der neue Merkstand."""
-    if direct:  # Was vorher über einen anderen Weg kam, war womöglich unterwegs: verfällt.
+    if direct:
+        # Vorgemerktes verfällt, auch wenn die Sichtungen es schon belegen: Wer unterwegs ein VPN
+        # nutzt und zu Hause nicht, bekäme sonst nach jedem kurzen Ausflug einen Fehlalarm.
         for b in found:
             _dns_bypass(store, service, device, b, now, result)
         return {}

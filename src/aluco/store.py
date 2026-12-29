@@ -1072,6 +1072,12 @@ class Store:
         n += self._db.execute(
             "DELETE FROM agent_traffic WHERE hour < ?", (hour_key(older_than),)
         ).rowcount
+        # Vorgemerkte Verbindungen (agent.py). Eine Anweisung: Das Dashboard schreibt hier auch.
+        self._db.execute(
+            "UPDATE agents SET counters = json_remove(counters, '$.bypass') "
+            "WHERE json_extract(counters, '$.bypass.seen') < ?",
+            (_ts(older_than),),
+        )
         return n
 
     def upsert_host_item(

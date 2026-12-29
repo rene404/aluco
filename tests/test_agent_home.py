@@ -21,7 +21,7 @@ from aluco.store import Store
 from aluco.web import WebConfig, create_app
 from tests.conftest import IP_A, IP_B, MAC_A, MAC_B, T0
 from tests.test_agent import report
-from tests.test_agent_traffic import ON, conn
+from tests.test_agent_traffic import ON, conn, nettop
 
 VPN = "198.51.100.20"  # Adresse des Laptops im Tunnel
 DNS = conn("mDNSResponder", "8.8.8.8", "53", "17")
@@ -35,6 +35,7 @@ class Home:
     def __init__(self, store: Store) -> None:
         self.store = store
         self.sightings: list[DeviceSighting] = []
+        self.traffic = nettop(("firefox", 10, 1000, 100))  # wie ein echter Agent mit --traffic
         self.runner = Runner(store, [self], [])
         self.seen(0)
         set_trust(store, MAC_A, TrustLevel.KNOWN)
@@ -53,7 +54,10 @@ class Home:
         self.runner.run_once(now=T0 + timedelta(minutes=minute))
 
     def report(self, minute: float, *rows: dict[str, str], source: str | None = VPN) -> None:
-        at, rep = T0 + timedelta(minutes=minute), report(connections=list(rows))
+        at, rep = (
+            T0 + timedelta(minutes=minute),
+            report(connections=list(rows), traffic=self.traffic),
+        )
         process_report(self.store, MAC_A, rep, now=at, settings=ON, source=source)
 
     def bypasses(self) -> list[Any]:
@@ -101,13 +105,38 @@ def test_coming_home_does_not_confirm_what_was_measured_away(home: Home, first: 
     assert home.bypasses() == []
 
 
-def test_short_trip_is_no_bypass_when_the_laptop_reports_directly_again(home: Home) -> None:
-    home.report(5, DNS)
-    home.seen(20)
-    home.report(21, source=IP_A)
-    home.seen(30)
-    home.report(31)
+@pytest.mark.parametrize("back", [10, 20, 28])
+def test_short_trip_with_a_vpn_only_away_is_no_bypass(home: Home, back: int) -> None:
+    """Die Sichtungen allein sähen hier nach „die ganze Zeit zu Hause“ aus."""
+    home.report(1, DNS)
+    home.seen(back)
+    home.report(back + 1, source=IP_A)
+    home.seen(back + 10)
+    home.report(back + 11)
     assert home.bypasses() == []
+
+
+def test_short_trip_while_the_firewall_still_lists_the_laptop(home: Home) -> None:
+    for n in (5, 15, 20):
+        home.seen(n)
+        home.report(n + 1, DNS)
+    home.seen(35)
+    home.report(36, source=IP_A)
+    assert home.bypasses() == []
+
+
+def test_source_with_a_fast_clock_proves_nothing_ahead_of_time(home: Home) -> None:
+    home.report(1, DNS)
+    ahead = replace(home.sightings[0], at=T0 + timedelta(minutes=25))
+    home.sightings = [ahead]
+    home.runner.run_once(now=T0 + timedelta(minutes=5))
+    home.report(6)
+    assert home.bypasses() == []
+
+
+def test_nothing_is_kept_while_the_laptop_is_away(home: Home) -> None:
+    home.report(200, DNS)
+    assert home.store.agent_counters(MAC_A)["bypass"] == {}
 
 
 # --- Zu Hause: weiter melden ----------------------------------------------------------------
@@ -129,7 +158,12 @@ def test_ip_written_as_ipv6_is_the_same_address(home: Home) -> None:
     assert len(home.bypasses()) == 1
 
 
-def test_through_a_vpn_the_bypass_is_reported_once_the_stay_is_proven(home: Home) -> None:
+@pytest.mark.parametrize("counters", [True, False])
+def test_through_a_vpn_the_bypass_is_reported_once_the_stay_is_proven(
+    home: Home, counters: bool
+) -> None:
+    if not counters:  # nettop fehlt
+        home.traffic = []
     home.report(1, DNS)
     for n in (5, 10, 15, 20):
         home.seen(n)
@@ -198,6 +232,16 @@ def test_waiting_connections_are_deleted_with_the_agent_data(home: Home) -> None
     assert len(home.store.agent_counters(MAC_A)["bypass"]["rows"]) == 1  # nicht doppelt
     set_trust(home.store, MAC_A, TrustLevel.COMPANY)
     assert home.store.agent_counters(MAC_A) == {}
+
+
+def test_waiting_connections_are_deleted_after_the_retention_period(home: Home) -> None:
+    home.report(1, DNS)
+    before = home.store.agent_counters(MAC_A)
+    home.store.purge_agent_traffic(older_than=T0 - timedelta(minutes=1))
+    assert home.store.agent_counters(MAC_A) == before
+    home.store.purge_agent_traffic(older_than=T0 + timedelta(minutes=2))
+    del before["bypass"]
+    assert home.store.agent_counters(MAC_A) == before  # die Zähler bleiben
 
 
 # --- Über die Schnittstelle -------------------------------------------------------------------
