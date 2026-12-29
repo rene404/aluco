@@ -769,7 +769,8 @@ def create_app(
                 return JSONResponse({"error": "Zu häufig"}, status_code=429)
             last_report[mac] = now_mono
             try:
-                result = process_report(s, mac, json.loads(body), settings=cfg.agent)
+                source = request.client.host if request.client else None
+                result = process_report(s, mac, json.loads(body), settings=cfg.agent, source=source)
             except (AgentError, ValueError) as e:
                 return JSONResponse({"error": str(e)}, status_code=400)
         return JSONResponse(

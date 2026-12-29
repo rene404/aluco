@@ -982,6 +982,16 @@ class Store:
             (json.dumps(counters, sort_keys=True, ensure_ascii=False), mac),
         )
 
+    def connection_first_seen(
+        self, mac: str, program: str, remote: str, port: int, protocol: str
+    ) -> datetime | None:
+        row = self._db.execute(
+            "SELECT first_seen FROM agent_connections WHERE device_mac = ? AND program = ? "
+            "AND remote = ? AND port = ? AND protocol = ?",
+            (mac, program, remote, port, protocol),
+        ).fetchone()
+        return _dt(row[0]) if row else None
+
     def record_connection(
         self, mac: str, program: str, remote: str, port: int, protocol: str, at: datetime
     ) -> bool:
@@ -1062,6 +1072,12 @@ class Store:
         n += self._db.execute(
             "DELETE FROM agent_traffic WHERE hour < ?", (hour_key(older_than),)
         ).rowcount
+        # Vorgemerkte Verbindungen (agent.py). Eine Anweisung: Das Dashboard schreibt hier auch.
+        self._db.execute(
+            "UPDATE agents SET counters = json_remove(counters, '$.bypass') "
+            "WHERE json_extract(counters, '$.bypass.seen') < ?",
+            (_ts(older_than),),
+        )
         return n
 
     def upsert_host_item(
