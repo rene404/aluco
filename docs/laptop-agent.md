@@ -30,9 +30,9 @@ If someone or something switches the agent off, Aluco would otherwise just see n
 
 **Often it is harmless:** the dashboard was not reachable, the certificate or the address of the server has changed, or the agent was removed. The log on the Mac shows the reason: `/var/log/aluco-agent.log`.
 
-- **Several laptops at once** usually means that the reports do not arrive. Each laptop then gets its own incident, but there is only one push alert, as long as an earlier one is open and no report has arrived in the meantime.
+- **Several laptops at once** usually means that the reports do not arrive. If their last reports are at most one hour apart, each laptop gets its own incident, but there is only one push alert. If a laptop is still silent although reports arrive again, or if the incident with the alert is closed, Aluco sends an alert for it as well – after the laptop has been in use for another full hour, so that laptops that come back one by one do not cause extra alerts. A laptop that was away before the failure and comes back during it gets its own alert.
 - **It resolves itself** on the next run after the next report, and when you remove the agent (`aluco agent remove <device>`) or set it up again.
-- **"Ignore" applies only to this silence.** If the agent reports again and falls silent later, that is a new incident.
+- **"Ignore" applies only to this silence.** If the agent reports again and falls silent later, that is a new incident. An ignored incident is deleted after the retention period (`ALUCO_RETENTION_DAYS`, default 30 days); if the laptop is still silent then, Aluco reports it again.
 
 Limits:
 
