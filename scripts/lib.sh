@@ -7,6 +7,8 @@
 data_dir() {
   local dir=${ALUCO_DATA_DIR:-} from="der Umgebung" unclear=0
   if [[ -z "$dir" && -e "$1" ]]; then
+    # Sonst gälte still ./data, obwohl der Ordner woanders liegt.
+    [[ -r "$1" ]] || { echo "${2:-$1} ist für diesen Benutzer nicht lesbar" >&2; return 1; }
     from=${2:-$1}
     dir=$(sed -n 's/^[[:space:]]*\(export[[:space:]]\{1,\}\)\{0,1\}ALUCO_DATA_DIR[[:space:]]*[=:][[:space:]]*//p' "$1" | tail -1)
     dir=${dir%"${dir##*[![:space:]]}"} # Leerzeichen am Ende zählen auch für Compose nicht
