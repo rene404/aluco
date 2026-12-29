@@ -20,11 +20,23 @@ trap '[[ $? == 0 || -z "$hint" ]] || echo "update: abgebrochen. $hint" >&2' EXIT
 
 before=$(git describe --tags --always)
 profiles=()
-docker compose --profile https ps --services --status running 2>/dev/null | grep -qx caddy \
+grep -qx caddy <<<"$(docker compose --profile https ps --services --status running 2>/dev/null)" \
   && profiles=(--profile https)
 
 echo "1/5 Sicherung …"
-scripts/backup.sh
+code=0
+scripts/backup.sh || code=$?
+# 3: keine Datenbank im Datenordner. Meist ist es der falsche Ordner; nur wer weiß, dass Aluco noch
+# nie lief, soll ohne Sicherung weitermachen können.
+if [[ $code == 3 && "${ALUCO_UPDATE_WITHOUT_BACKUP:-}" == 1 ]]; then
+  echo "    Weiter ohne Sicherung (ALUCO_UPDATE_WITHOUT_BACKUP=1)."
+elif [[ $code == 3 ]]; then
+  echo "update: abgebrochen, nichts geändert. Nur wenn Aluco hier noch nie lief:" \
+    "ALUCO_UPDATE_WITHOUT_BACKUP=1 scripts/update.sh $TARGET" >&2
+  exit 3
+elif [[ $code != 0 ]]; then
+  exit "$code"
+fi
 
 echo "2/5 Neuen Stand holen ($TARGET) …"
 git fetch --tags --quiet origin

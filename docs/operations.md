@@ -1,6 +1,6 @@
 # Operations: backup, restore, update
 
-As of: 2026-12-02
+As of: 2026-12-29
 
 ## Backup – `scripts/backup.sh`
 
@@ -12,6 +12,9 @@ ALUCO_BACKUP_KEEP=14 scripts/backup.sh /mnt/usb/aluco
 - Runs **while in operation** – no DNS outage. The Aluco database is copied consistently with the SQLite online backup (works with any Aluco version, including before an update).
 - Contains `data/` (Aluco, AdGuard, NetAlertX, Caddy certificates), `.env` and `compose.override.yaml` if present. The downloaded lists (threat lists and newly registered domains) are left out; Aluco downloads them again after a restore, which needs internet access.
 - Runs as a **normal user with Docker access** (no sudo): the data belongs to different users (AdGuard root, NetAlertX 20211, Aluco and Caddy 10001), so packing runs as root in a short-lived container from the `aluco:local` image without network. The archive itself belongs to you.
+- **Without the Aluco database there is no backup**, because it could not be restored: the script checks the finished archive, and otherwise reports an error and deletes it. If there is no database in the data folder and Aluco is not running, it ends with exit code 3 and names the folder. Check whether the drive is mounted and `ALUCO_DATA_DIR` is right. `scripts/update.sh` then stops as well, before it changes anything. Only if Aluco has never run here, for example because the installed version does not start: `ALUCO_UPDATE_WITHOUT_BACKUP=1 scripts/update.sh`.
+- The data folder must not be a symbolic link; enter its target as `ALUCO_DATA_DIR`.
+- Only one backup or restore runs at a time. A second one waits for up to 10 minutes.
 - Archives are readable by the owner only (`600`). They contain **passwords, tokens and the private key of the HTTPS certificate authority** – store them off-site only encrypted.
 
 Daily and automatic (crontab of the user who is allowed to use Docker):
@@ -27,7 +30,14 @@ scripts/restore.sh backups/aluco-20261119-033000.tar.gz
 scripts/restore.sh --yes <archive>      # without confirmation
 ```
 
-Asks for confirmation, stops the services, moves the current state to `data.vor-restore-<time>` (and `.env` likewise), unpacks, and restarts – with HTTPS if the archive contains Caddy data. Unpacking runs as root in a container, so file owners are kept and no `sudo`/`chown` is needed. Archives with absolute paths or `..` are rejected.
+Asks for confirmation, then unpacks the archive next to the data folder and checks it **while the services are still running**: archive complete, Aluco database present and intact, `.env` valid, enough space. Only then it stops the services, renames the current state to `data.vor-restore-<time>-<number>` (and keeps a copy of `.env` and `compose.override.yaml` likewise), puts the checked data in its place, and restarts – with HTTPS if the archive contains Caddy data. Unpacking runs as root in a container, so file owners are kept and no `sudo`/`chown` is needed. Archives with absolute paths or `..`, or with a link in place of the database, are rejected.
+
+**Restore only archives you made yourself.** An archive contains `.env` and possibly `compose.override.yaml`, which decide what Docker starts on this server and with which rights.
+
+- **If it fails before the services are stopped**, nothing has changed. If it fails or is interrupted later, it says where the previous data is and how to start the services again. It does not go back by itself once the data is replaced.
+- **Data folder:** the `ALUCO_DATA_DIR` from the restored `.env` applies. It must start with `/`, `./` or `../`, without quotes, `$` or a comment behind it; spaces are fine. If you set it as an environment variable instead, set it for later `docker compose` calls as well. The folder itself must not be a mounted drive, because it is renamed; use a folder on it.
+- `data.vor-restore-…` and `.env.vor-restore-…` contain passwords and tokens. Delete them when you no longer need them (`sudo rm -r`).
+- **Archives from 0.13.0 and earlier** can be restored as well, including those made while `aluco` was stopped.
 
 ### On a new server (new SSD, new Pi)
 
@@ -64,10 +74,11 @@ An older version refuses a database that a newer one has already converted, and 
    docker compose build aluco
    scripts/restore.sh backups/aluco-<time before the update>.tar.gz
    ```
+   Up to 0.13.0, `scripts/restore.sh` does not work if `ALUCO_DATA_DIR` is an absolute path or ends with `/`, and Aluco cannot write to its database if `aluco` was not running during the backup. In these cases, copy the current scripts before `git checkout` (`cp -r scripts scripts-new`) and use `scripts-new/restore.sh` instead.
 3. Check with `docker compose ps` that `aluco` and `aluco-web` are running and do not restart.
 4. Devices that were disconnected when the backup was made are shown as disconnected again, although they are no longer blocked. Release them once more.
 
-Everything Aluco stored after the backup is missing afterwards, and `.env` is the one from the backup. The newer state stays in `data.vor-restore-<time>` and `.env.vor-restore-<time>`.
+Everything Aluco stored after the backup is missing afterwards, and `.env` is the one from the backup. The newer state stays in `data.vor-restore-…` and `.env.vor-restore-…`.
 
 ### Before updating from 0.11.0 or earlier
 
