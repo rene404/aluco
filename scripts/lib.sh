@@ -3,20 +3,65 @@
 
 # Datenordner wie Docker Compose: Umgebung vor .env vor Standard ./data. Ohne Schrägstrich am
 # Ende, sonst passen die Ausnahmen beim Sichern nicht und das Verschieben scheitert.
-#   data_dir [Datei]     (Standard: .env)
+#   data_dir <Datei> [Name für Meldungen]
 data_dir() {
-  local dir=${ALUCO_DATA_DIR:-} file=${1:-.env}
-  if [[ -z "$dir" && -e "$file" ]]; then
-    dir=$(sed -n 's/^ALUCO_DATA_DIR=//p' "$file" | tail -1)
+  local dir=${ALUCO_DATA_DIR:-} from="der Umgebung" unclear=0
+  if [[ -z "$dir" && -e "$1" ]]; then
+    from=${2:-$1}
+    dir=$(sed -n 's/^[[:space:]]*\(export[[:space:]]\{1,\}\)\{0,1\}ALUCO_DATA_DIR[[:space:]]*[=:][[:space:]]*//p' "$1" | tail -1)
+    dir=${dir%"${dir##*[![:space:]]}"} # Leerzeichen am Ende zählen auch für Compose nicht
+    [[ "$dir" != *[[:space:]]"#"* && "$dir" != *"$"* ]] || unclear=1
   fi
   dir=${dir:-./data}
   while [[ "$dir" == ?*/ ]]; do dir=${dir%/}; done
-  # Anderes (Anführungszeichen, ~, Kommentar) versteht Compose anders als diese Skripte.
-  if [[ ("$dir" != /?* && "$dir" != ./?* && "$dir" != ../?*) || "$dir" == *" #"* || "$dir" == *$'\r' ]]; then
-    echo "ALUCO_DATA_DIR muss mit / oder ./ beginnen, ohne Anführungszeichen und Kommentar: $dir" >&2
+  # Anderes (Anführungszeichen, ~, $, Kommentar) versteht Compose anders als diese Skripte.
+  if [[ $unclear == 1 || ("$dir" != /?* && "$dir" != ./?* && "$dir" != ../?*) ]]; then
+    echo "ALUCO_DATA_DIR (aus $from) muss mit /, ./ oder ../ beginnen, ohne Anführungszeichen," \
+      "\$ und Kommentar: $dir" >&2
     return 1
   fi
   echo "$dir"
+}
+
+# Abbruch durch Strg+C, TERM oder HUP (SSH-Verbindung weg) als Fehler beenden. Ohne das kann $? im
+# EXIT-Trap 0 sein, wenn das Signal zwischen zwei Befehlen kommt.
+exit_on_signals() {
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+  trap 'exit 129' HUP
+}
+
+# Aufräumen in einer eigenen Prozessgruppe, damit ein weiteres Strg+C es nicht abbricht: docker
+# reagiert auch dann auf das Signal, wenn das Skript es ignoriert.
+undisturbed() {
+  set -m
+  "$@" </dev/null &
+  set +m
+  wait $!
+}
+
+# Nur eine Sicherung oder Wiederherstellung je Installation; auf eine laufende bis zu 10 Minuten
+# warten. Gesperrt wird der Repo-Ordner selbst, bis das Skript endet (auch bei einem Absturz).
+lock_installation() {
+  exec 9<.
+  python3 - <<'PY'
+import fcntl, sys, time
+end = time.monotonic() + 600
+waiting = False
+while True:
+    try:
+        fcntl.flock(9, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        break
+    except BlockingIOError:
+        if time.monotonic() > end:
+            sys.exit("Eine andere Sicherung oder Wiederherstellung läuft noch – abgebrochen.")
+        if not waiting:
+            print("Eine andere Sicherung oder Wiederherstellung läuft, warte …", file=sys.stderr)
+            waiting = True
+        time.sleep(1)
+    except OSError:
+        break  # Dateisystem ohne Sperren (z. B. manche Netzlaufwerke)
+PY
 }
 
 # Absoluter Pfad (auch für noch nicht vorhandene Ordner).

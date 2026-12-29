@@ -7,6 +7,7 @@ from __future__ import annotations
 import io
 import os
 import shutil
+import signal
 import sqlite3
 import subprocess
 import sys
@@ -23,12 +24,16 @@ pytestmark = pytest.mark.skipif(sys.platform != "linux", reason="braucht GNU-Wer
 
 FAKE_DOCKER = """#!/bin/bash
 echo "$*" | head -1 >>"$CALLS"
+# Das Signal trifft das Skript, während der Befehl mit Erfolg endet.
+args="$*"
+signal() { [ -z "$SIGNAL" ] || [[ "$args" != *"$AT"* ]] || kill -"$SIGNAL" "$PPID"; }
 if [ "$1" = compose ]; then
   case "$FAIL:$*" in
     up:*" up "* | stop:*" stop" | env:*--env-file*" config "*) exit 1 ;;
     old_env:*--env-file*) exit 0 ;;
     old_env:*" config "* | old_env:*" stop") exit 1 ;;
   esac
+  signal
   exit 0
 fi
 [ "$1" = run ] || exit 0
@@ -39,8 +44,14 @@ done
 cmd=$2
 shift 3
 cd "$dir" || exit 1
-case "$*" in *"mv -T"*) [ "$FAIL" = swap ] && rm -rf .aluco-restore-*/* ;; esac
-exec "$cmd" "$@"
+case "$FAIL:$*" in
+  swap:*"mv -T"*) rm -rf .aluco-restore-*/* ;;
+  lost:*"mv -T"*) rm .aluco-restore-*/data/aluco/aluco.db ;;
+esac
+"$cmd" "$@"
+code=$?
+signal
+exit $code
 """
 
 
@@ -60,7 +71,7 @@ class Server:
         for name, text in (
             ("docker", FAKE_DOCKER),
             ("chown", '#!/bin/sh\necho "chown $*" >>"$CALLS"\n'),
-            ("mountpoint", "#!/bin/sh\nexit 1\n"),
+            ("mountpoint", '#!/bin/sh\n[ "$FAIL" = mounted ]\n'),
         ):
             (self.fakes / name).write_text(text)
             (self.fakes / name).chmod(0o755)
@@ -69,11 +80,14 @@ class Server:
         self.data = (self.repo / data_dir).resolve()
         database(self.data / "aluco" / "aluco.db", "alt")
 
-    def restore(self, archive: Path, fail: str = "") -> subprocess.CompletedProcess[str]:
+    def restore(
+        self, archive: Path, fail: str = "", **extra: str
+    ) -> subprocess.CompletedProcess[str]:
         env = {
             "PATH": f"{self.fakes}:{os.environ['PATH']}",
             "CALLS": str(self.calls),
             "FAIL": fail,
+            **extra,
         }
         script = self.repo / "scripts" / "restore.sh"
         done = subprocess.run(  # noqa: S603 – eigenes Skript mit Attrappen
@@ -82,6 +96,7 @@ class Server:
             capture_output=True,
             text=True,
             timeout=60,
+            preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL),
         )
         leftovers = [*self.repo.glob(".env.neu-*"), *self.data.parent.glob(".aluco-restore-*")]
         assert leftovers == []
@@ -148,7 +163,7 @@ def test_restore_replaces_data_and_settings(tmp_path: Path) -> None:
     server = Server(tmp_path)
     done = server.restore(archive(tmp_path))
     assert done.returncode == 0, done.stderr
-    assert "Wiederhergestellt" in done.stdout
+    assert "Wiederhergestellt" in done.stdout and done.stderr == ""
     assert value(server.data / "aluco" / "aluco.db") == "gesichert"
     assert "STAND=gesichert" in (server.repo / ".env").read_text()
     assert (server.repo / ".env").stat().st_mode & 0o777 == 0o600
@@ -283,3 +298,90 @@ def test_a_failed_start_names_the_previous_data(tmp_path: Path) -> None:
     assert "nicht alle Dienste gestartet" in done.stderr
     assert f"Bisherige Daten: {old}" in done.stderr
     assert "docker compose up -d" in done.stderr
+
+
+@pytest.mark.parametrize("name", ["INT", "TERM", "HUP"])
+@pytest.mark.parametrize(
+    ("at", "message", "data"),
+    [
+        ("tar -xzpf", "Dienste wurden nicht gestoppt", "alt"),
+        (" stop", "unverändert an ihrem Platz", "alt"),
+        ("mv -T", "am besten erneut zurückspielen", "gesichert"),
+        (" up ", "nicht alle Dienste gestartet", "gesichert"),
+    ],
+)
+def test_an_interruption_is_never_silent(
+    tmp_path: Path, name: str, at: str, message: str, data: str
+) -> None:
+    server = Server(tmp_path)
+    done = server.restore(archive(tmp_path), SIGNAL=name, AT=at)
+    assert done.returncode == 128 + signal.Signals[f"SIG{name}"]
+    assert message in done.stderr and "Wiederhergestellt" not in done.stdout
+    assert value(server.data / "aluco" / "aluco.db") == data
+    if data == "gesichert":
+        [old] = [p for p in server.old() if p.is_dir()]
+        assert f"Bisherige Daten: {old}" in done.stderr
+
+
+def test_an_interruption_on_a_new_server_does_not_mention_previous_data(tmp_path: Path) -> None:
+    server = Server(tmp_path)
+    shutil.rmtree(server.data)
+    done = server.restore(archive(tmp_path), SIGNAL="INT", AT="mv -T")
+    assert "am besten erneut zurückspielen" in done.stderr
+    assert "isherige" not in done.stderr
+
+
+def test_a_mounted_data_folder_is_refused_while_everything_runs(tmp_path: Path) -> None:
+    server = Server(tmp_path)
+    done = server.restore(archive(tmp_path), "mounted")
+    assert done.returncode != 0 and "eingehängtes Laufwerk" in done.stderr
+    assert not server.stopped
+
+
+def test_no_success_when_the_database_is_missing_afterwards(tmp_path: Path) -> None:
+    server = Server(tmp_path)
+    done = server.restore(archive(tmp_path), "lost")
+    assert done.returncode != 0 and "Wiederhergestellt" not in done.stdout
+    [old] = [p for p in server.old() if p.is_dir()]
+    assert f"Bisherige Daten: {old}" in done.stderr
+
+
+@pytest.mark.parametrize("link", ["aluco/backup-snapshot.db", "aluco"])
+def test_a_link_instead_of_the_database_is_refused(tmp_path: Path, link: str) -> None:
+    """Sonst bekäme eine Datei außerhalb des Datenordners einen neuen Eigentümer."""
+    server = Server(tmp_path)
+    path = archive(tmp_path)
+    outside = tmp_path / "fremd"
+    database(outside / "backup-snapshot.db", "fremd")
+    target = outside / "backup-snapshot.db" if link.endswith(".db") else outside
+    with tarfile.open(path) as tar:
+        members = [(m, tar.extractfile(m).read()) for m in tar.getmembers()]  # type: ignore[union-attr]
+    with tarfile.open(path, "w:gz") as tar:
+        for member, content in members:
+            tar.addfile(member, io.BytesIO(content))
+        if link == "aluco":  # erst die Datei wieder weg: der Ordner selbst wird zum Link
+            tar.addfile(tarfile.TarInfo("./data/aluco"))
+        info = tarfile.TarInfo(f"./data/{link}")
+        info.type, info.linkname = tarfile.SYMTYPE, str(target)
+        info.uid, info.gid = os.getuid(), os.getgid()
+        tar.addfile(info)
+    done = server.restore(path)
+    assert done.returncode != 0 and "Dienste wurden nicht gestoppt" in done.stderr
+    assert not [c for c in server.calls_made if c.startswith("chown")]
+
+
+def test_the_previous_override_file_is_kept(tmp_path: Path) -> None:
+    server = Server(tmp_path)
+    (server.repo / "compose.override.yaml").write_text("alt")
+    done = server.restore(archive(tmp_path, extra={"compose.override.yaml": b"neu"}))
+    assert done.returncode == 0, done.stderr
+    assert (server.repo / "compose.override.yaml").read_text() == "neu"
+    [old] = server.repo.glob("compose.override.yaml.vor-restore-*")
+    assert old.read_text() == "alt"
+
+
+def test_a_data_folder_from_the_environment_is_mentioned(tmp_path: Path) -> None:
+    server = Server(tmp_path)
+    done = server.restore(archive(tmp_path), ALUCO_DATA_DIR="./data")
+    assert done.returncode == 0 and "kommt aus der Umgebung" in done.stderr
+    assert all("--init" in c for c in server.calls_made if c.startswith("run "))
