@@ -120,7 +120,7 @@ def test_low_severity_not_notified_and_old_closed_incidents_purged(store: Store)
         Incident(
             id=None,
             fingerprint="old",
-            rule="r",
+            rule="new_device",
             severity=Severity.LOW,
             title="alt",
             status=IncidentStatus.RESOLVED,

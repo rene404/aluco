@@ -11,7 +11,8 @@ from tests.conftest import MAC_A, T0
 
 
 def finding(severity: Severity = Severity.MEDIUM, key: str = "") -> Finding:
-    return Finding(rule="test", severity=severity, title="Test", device_mac=MAC_A, key=key)
+    # Braucht kein Gerät im Inventar und keine Freigabe.
+    return Finding(rule="new_device", severity=severity, title="Test", device_mac=MAC_A, key=key)
 
 
 @pytest.fixture
@@ -95,7 +96,7 @@ def test_disconnect_allowed_for_normal_device(store: Store, service: IncidentSer
 
 
 def test_disconnect_refused_without_device(service: IncidentService) -> None:
-    inc = service.ingest(Finding(rule="net", severity=Severity.HIGH, title="Port-Scan"), at=T0)
+    inc = service.ingest(Finding(rule="new_device", severity=Severity.HIGH, title="Test"), at=T0)
     assert inc.id is not None
     with pytest.raises(TransitionError, match="ohne Gerät"):
         service.transition(inc.id, IncidentStatus.DISCONNECTED)

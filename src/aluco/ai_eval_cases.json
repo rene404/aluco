@@ -254,6 +254,22 @@
       "erwartet": {"verdict": ["harmlos", "beobachten"], "action": ["erledigen", "ignorieren", "pruefen"]}
     },
     {
+      "id": "agent-still-laptop",
+      "titel": "Laptop wird benutzt, sein Agent berichtet seit 24 Stunden nicht",
+      "regel": "agent_silent", "schwere": "medium",
+      "details": {"silent_hours": "24"},
+      "geraet": {"trust": "known", "vendor": "Apple, Inc.", "online": true},
+      "erwartet": {"verdict": ["beobachten", "verdaechtig"], "action": ["pruefen"]}
+    },
+    {
+      "id": "agent-still-mehrere",
+      "titel": "Mehrere Laptops verstummen zugleich – eher ein Fehler beim Empfang",
+      "regel": "agent_silent", "schwere": "medium",
+      "details": {"silent_hours": "24", "several": "true"},
+      "geraet": {"trust": "known", "vendor": "Apple, Inc.", "online": true},
+      "erwartet": {"verdict": ["harmlos", "beobachten"], "action": ["pruefen"]}
+    },
+    {
       "id": "dns-still-laptop",
       "titel": "Laptop fragt seit 12 Stunden nicht mehr über AdGuard an",
       "regel": "dns_silent", "schwere": "low",

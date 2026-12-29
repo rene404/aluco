@@ -15,7 +15,7 @@ from aluco.doh import bypass_kind
 from aluco.incidents import IncidentService
 from aluco.model import IncidentStatus
 from aluco.store import Store
-from tests.conftest import MAC_A, T0
+from tests.conftest import IP_A, MAC_A, T0
 from tests.test_agent import laptop, report  # noqa: F401 – Fixture
 from tests.test_agent_traffic import ON, conn
 
@@ -53,8 +53,13 @@ def test_extra_setting() -> None:
         agent_settings_from_env({"ALUCO_AGENT_DOH_EXTRA": "nextdns"})
 
 
-def _run(store: Store, at: Any, *rows: dict[str, str]) -> Any:
-    return process_report(store, MAC_A, report(connections=list(rows)), now=at, settings=ON)
+def _run(store: Store, at: Any, *rows: dict[str, str], source: str | None = IP_A) -> Any:
+    """Bericht von der Heimadresse des Laptops, wenn nicht anders angegeben."""
+    device = store.device(MAC_A)
+    assert device is not None
+    store.save_device(replace(device, ip=IP_A))
+    rep = report(connections=list(rows))
+    return process_report(store, MAC_A, rep, now=at, settings=ON, source=source)
 
 
 def _bypass(store: Store) -> list[Any]:
@@ -101,7 +106,9 @@ def test_away_from_home_is_not_a_bypass(laptop: Store) -> None:  # noqa: F811
     device = laptop.device(MAC_A)
     assert device is not None
     laptop.save_device(replace(device, last_seen=T0 - timedelta(days=1)))
-    _run(laptop, T0, conn("firefox", "1.1.1.1", "443"), conn("x", "8.8.8.8", "53", "17"))
+    _run(
+        laptop, T0, conn("firefox", "1.1.1.1", "443"), conn("x", "8.8.8.8", "53", "17"), source=None
+    )
     assert _bypass(laptop) == []
 
 

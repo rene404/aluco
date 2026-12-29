@@ -42,6 +42,7 @@ RECORD: dict[str, set[TrustLevel]] = {
     "agent_upload": {KNOWN},
     "dns_silent": {KNOWN, IOT},
     "agent_dns_bypass": {KNOWN},
+    "agent_silent": {KNOWN},
 }
 
 

@@ -10,7 +10,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from aluco import dns_silence
+from aluco import agent_silence, dns_silence
 from aluco.adapters.base import AdapterError, DeviceSource, DnsSource
 from aluco.ai import AssessmentError, Assessor, assess_incident, may_assess
 from aluco.config import Config, FirewallSettings, Network, in_networks, plain_ip
@@ -91,9 +91,11 @@ class Runner:
         source_alert_after: timedelta = timedelta(minutes=30),
         exclude_nets: tuple[Network, ...] = (),
         dns_silent_after: timedelta | None = None,
+        agent_silent_after: timedelta | None = None,
     ) -> None:
         self._exclude = exclude_nets
         self._dns_silent_after = dns_silent_after
+        self._agent_silent_after = agent_silent_after
         self._source_alert_after = source_alert_after
         self._intel = threat_intel
         self._nrd = nrd
@@ -170,6 +172,9 @@ class Runner:
         dns_ok = bool(self._dns_sources) and not any(s.name in problems for s in self._dns_sources)
         if self._dns_silent_after and dns_ok and not learn_only:
             self._check_dns_silence(now, result)
+        with self._store.transaction():
+            silent = agent_silence.check(self._store, now, self._agent_silent_after)
+            self._announce(silent.opened, now, result)
 
         # Lesepositionen erst nach erfolgreicher Verarbeitung weiterschieben.
         for source, position in new_cursors.items():
@@ -284,22 +289,26 @@ class Runner:
         assert self._dns_silent_after is not None  # noqa: S101 – vom Aufrufer geprüft
         with self._store.transaction():
             silence = dns_silence.check(self._store, now, self._dns_silent_after)
-            for incident in silence.opened:
-                result.incidents.append(incident)
-                result.alerts.append(incident)
-                self._store.add_event(
-                    Event(
-                        id=None,
-                        at=now,
-                        kind=EventKind.INCIDENT,
-                        title=incident.title,
-                        device_mac=incident.device_mac,
-                        detail=_("Neuer Vorfall"),
-                        severity=incident.severity,
-                    )
-                )
+            self._announce(silence.opened, now, result)
         if silence.skipped:
             log.debug("DNS-Stille nicht geprüft: Lücke in den AdGuard-Daten")
+
+    def _announce(self, opened: list[Incident], now: datetime, result: RunResult) -> None:
+        """Neue Vorfälle, die nicht aus der Engine kommen, in Ergebnis und Chronik aufnehmen."""
+        for incident in opened:
+            result.incidents.append(incident)
+            result.alerts.append(incident)
+            self._store.add_event(
+                Event(
+                    id=None,
+                    at=now,
+                    kind=EventKind.INCIDENT,
+                    title=incident.title,
+                    device_mac=incident.device_mac,
+                    detail=_("Neuer Vorfall"),
+                    severity=incident.severity,
+                )
+            )
 
     def _excluded(self, ip: str | None) -> bool:
         return in_networks(ip, self._exclude)
@@ -532,6 +541,9 @@ def build_runner(cfg: Config, store: Store) -> Runner:
         source_alert_after=timedelta(minutes=cfg.source_alert_minutes),
         exclude_nets=cfg.exclude_nets,
         dns_silent_after=(timedelta(hours=cfg.dns_silent_hours) if cfg.dns_silent_hours else None),
+        agent_silent_after=(
+            timedelta(hours=cfg.agent_silent_hours) if cfg.agent_silent_hours else None
+        ),
     )
 
 

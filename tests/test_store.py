@@ -58,7 +58,7 @@ def _incident(status: IncidentStatus, updated: datetime, fp: str) -> Incident:
     return Incident(
         id=None,
         fingerprint=fp,
-        rule="r",
+        rule="new_device",
         severity=Severity.LOW,
         title="t",
         status=status,

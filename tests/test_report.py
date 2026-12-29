@@ -5,6 +5,7 @@ from __future__ import annotations
 import urllib.error
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 import pytest
 from starlette.testclient import TestClient
@@ -292,3 +293,34 @@ def test_overview_shows_weekly_report(tmp_path: Path) -> None:
     )
     html = client.get("/").text
     assert "Wochenbericht" in html and "Ruhige Woche – alles normal" in html
+
+
+# --- Nicht eingestufte Geräte ----------------------------------------------------------
+
+
+def _unclassified(store: Store, n: int, first: timedelta, last: timedelta, **fields: Any) -> None:
+    values: dict[str, Any] = {"trust": TrustLevel.UNKNOWN, "name": "Tablet von Alex", **fields}
+    store.save_device(
+        Device(mac=f"00:00:5e:00:53:{n:02x}", first_seen=T0 - first, last_seen=T0 - last, **values)
+    )
+
+
+def _unclassified_line(store: Store) -> list[str]:
+    return [line for line in build_report(store, end=T0).lines() if "eingestuft" in line]
+
+
+def test_unclassified_devices_are_counted_without_names(store: Store) -> None:
+    day, hour = timedelta(days=1), timedelta(hours=1)
+    assert _unclassified_line(store) == []
+    _unclassified(store, 1, 23 * hour, hour)  # noch keinen Tag da
+    _unclassified(store, 2, 60 * day, 8 * day)  # diese Woche nicht gesehen
+    _unclassified(store, 3, 3 * day, hour, trust=TrustLevel.KNOWN)
+    _unclassified(store, 4, 3 * day, hour, trust=TrustLevel.GUEST)
+    assert _unclassified_line(store) == []
+    _unclassified(store, 5, 25 * hour, hour)
+    assert _unclassified_line(store) == ["1 Gerät seit über 24 Stunden nicht eingestuft"]
+    _unclassified(store, 6, 60 * day, 6 * day)
+    r = build_report(store, end=T0)
+    assert "2 Geräte seit über 24 Stunden nicht eingestuft" in r.lines()
+    assert "Alex" not in r.text() and "00:00:5e" not in r.text()
+    assert r.quiet  # ein Hinweis, keine Auffälligkeit

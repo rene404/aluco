@@ -91,6 +91,13 @@ RULE_TEXT_EN = {
         "limit. This can be data exfiltration, but is often harmless (cloud backup, video call, "
         "file upload)."
     ),
+    "agent_silent": (
+        "A private laptop is in use at home (online, ongoing DNS queries), but its monitoring "
+        "program (laptop agent) has not sent any reports for many hours. Malware sometimes "
+        "switches such programs off. More often it is harmless: the receiver was not reachable, "
+        "the certificate or address of the server has changed, or the agent was removed by an "
+        "update or by hand."
+    ),
     "new_domain": (
         "An IoT device (e.g. TV, smart plug) queried a domain it has never queried before, "
         "after its learning phase was completed."
@@ -135,6 +142,8 @@ CONTEXT_KEYS_EN = {
     "neue_domain": "new_domain",
     "bisher_bekannte_domains": "previously_known_domains",
     "stunden_ohne_anfrage": "hours_without_query",
+    "stunden_ohne_bericht": "hours_without_report",
+    "mehrere_laptops_betroffen": "several_laptops_affected",
     "art": "kind",
     "andere_vorfaelle_des_geraets": "other_incidents_of_device",
     "vorfall": "incident",

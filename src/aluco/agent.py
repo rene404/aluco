@@ -23,7 +23,7 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from typing import Any
 
-from aluco.config import NO_NAME, NO_PROCESS, PROCESS_GONE, AgentSettings
+from aluco.config import NO_NAME, NO_PROCESS, PROCESS_GONE, AgentSettings, plain_ip
 from aluco.doh import bypass_kind
 from aluco.i18n import _
 from aluco.incidents import IncidentService
@@ -34,7 +34,6 @@ from aluco.model import (
     Finding,
     IncidentStatus,
     Severity,
-    address_confirmed,
     clean_text,
     normalize_mac,
     utcnow,
@@ -51,6 +50,11 @@ MAX_ROWS_SECTION = {"connections": 2000, "traffic": 2000}
 MB = 1024 * 1024
 # Längere Lücke zwischen zwei Berichten → Zählerstand nur als neuer Ausgangspunkt
 MAX_TRAFFIC_GAP = timedelta(minutes=30)
+# DNS-Umgehung (#82) zählt nur im Heimnetz. Nach dem Weggehen kann die Firewall einen Laptop noch
+# so lange in ihrer ARP-Tabelle führen; eine Sichtung belegt darum nur die Zeit davor.
+SIGHTING_LAG = timedelta(minutes=20)
+# Größere Lücke zwischen zwei Sichtungen: Der Laptop war dazwischen womöglich unterwegs.
+HOME_GAP = timedelta(minutes=30)
 MAX_VALUE = 500  # Zeichen pro Wert
 PROTOCOLS = {"6": "tcp", "17": "udp"}
 DYNAMIC_PORTS = 49152  # IANA: ab hier vergibt das System Ports zufällig
@@ -312,9 +316,11 @@ def process_report(
     raw: Any,
     now: datetime | None = None,
     settings: AgentSettings | None = None,
+    source: str | None = None,
 ) -> ReportResult:
     """Bericht übernehmen – in einer Transaktion. Erster Bericht = nur lernen; neue Ports
-    werden ``settings.learn_hours`` lang ab dem ersten Bericht nur gelernt."""
+    werden ``settings.learn_hours`` lang ab dem ersten Bericht nur gelernt. ``source``: Adresse,
+    von der der Bericht kam."""
     now = now or utcnow()
     settings = settings or AgentSettings()
     report = validate_report(raw)
@@ -363,7 +369,8 @@ def process_report(
                 _ingest(store, service, finding, now, result)
 
         if settings.traffic:
-            _process_traffic(store, service, device, report, learned, settings, now, result)
+            direct = device.ip is not None and plain_ip(source) == plain_ip(device.ip)
+            _process_traffic(store, service, device, report, learned, settings, now, result, direct)
 
         result.posture = state
         for check, on in state.items():
@@ -404,24 +411,30 @@ def _process_traffic(
     settings: AgentSettings,
     now: datetime,
     result: ReportResult,
+    direct: bool,
 ) -> None:
     """Verbindungen und Datenmenge übernehmen (#75); viel Upload eines Programms → Vorfall."""
     mac = device.mac
-    # Unterwegs ist ein anderer DNS-Server normal – nur im Heimnetz zählt die Umgehung.
-    at_home = address_confirmed(device, now)
+    bypasses = []
     for program, remote, port, proto in sorted(connections(report)):
         is_new = store.record_connection(mac, program, remote, port, proto, now)
-        kind = bypass_kind(remote, port, proto, settings.doh_extra) if at_home else None
+        kind = bypass_kind(remote, port, proto, settings.doh_extra)
         if kind is not None:
-            _dns_bypass(store, service, device, program, kind, remote, port, is_new, now, result)
+            bypasses.append(Bypass(program, kind, remote, port, proto, is_new, now))
+    saved = store.agent_counters(mac)
+    waiting = _check_bypasses(store, service, device, bypasses, saved, direct, now, result)
 
     current = traffic(report)
-    if not current:
-        return  # nettop fehlt oder Bericht ohne Zähler – Stand nicht verwerfen
-    saved = store.agent_counters(mac)
+    if not current:  # nettop fehlt oder Bericht ohne Zähler – Stand nicht verwerfen
+        store.set_agent_counters(mac, {**saved, "bypass": waiting})
+        return
     store.set_agent_counters(
         mac,
-        {"at": now.isoformat(), "procs": {k: [v[1], v[2]] for k, v in current.items()}},
+        {
+            "at": now.isoformat(),
+            "procs": {k: [v[1], v[2]] for k, v in current.items()},
+            "bypass": waiting,
+        },
     )
     try:
         previous_at = datetime.fromisoformat(str(saved.get("at")))
@@ -459,20 +472,82 @@ def _process_traffic(
         _ingest(store, service, finding, now, result)
 
 
-def _dns_bypass(
+@dataclass(frozen=True, slots=True)
+class Bypass:
+    """Eine Verbindung an AdGuard vorbei, gemessen zum Zeitpunkt ``at``."""
+
+    program: str
+    kind: str
+    remote: str
+    port: int
+    protocol: str
+    is_new: bool
+    at: datetime
+
+    @property
+    def target(self) -> tuple[str, str, int, str]:
+        return self.program, self.remote, self.port, self.protocol
+
+
+def _check_bypasses(
     store: Any,
     service: IncidentService,
     device: Device,
-    program: str,
-    kind: str,
-    remote: str,
-    port: int,
-    is_new: bool,
+    found: list[Bypass],
+    saved: dict[str, Any],
+    direct: bool,
     now: datetime,
     result: ReportResult,
-) -> None:
-    """#82: Programm löst Namen an AdGuard vorbei auf. Ein Vorfall je Programm und Art."""
-    finding = Finding(
+) -> dict[str, Any]:
+    """Umgehungen nur melden, wenn der Laptop beim Messen nachweislich im Heimnetz war –
+    unterwegs ist ein anderer DNS-Server normal. ``device.online`` belegt das nicht: Das hält
+    der Agent auch von unterwegs aufrecht.
+
+    Kam der Bericht von der Heimadresse des Laptops (``direct``), ist es belegt. Sonst, z. B. über
+    ein VPN, entscheiden die Sichtungen im Netz: Sie müssen vor und nach der Messung ohne größere
+    Lücke liegen. So lange bleibt die Verbindung vorgemerkt; Rückgabe ist der neue Merkstand."""
+    if direct:
+        # Vorgemerktes verfällt, auch wenn die Sichtungen es schon belegen: Wer unterwegs ein VPN
+        # nutzt und zu Hause nicht, bekäme sonst nach jedem kurzen Ausflug einen Fehlalarm.
+        for b in found:
+            _dns_bypass(store, service, device, b, now, result)
+        return {}
+    seen = min(device.last_seen, now)
+    waiting, last = _waiting(saved)
+    if last is None or seen - last > HOME_GAP:
+        waiting = []  # dazwischen womöglich unterwegs
+    for b in waiting:
+        if b.at <= seen - SIGHTING_LAG:
+            _dns_bypass(store, service, device, b, now, result)
+    waiting = [b for b in waiting if b.at > seen - SIGHTING_LAG]
+    if now - seen <= HOME_GAP:
+        known = {b.target for b in waiting}  # der erste Zeitpunkt zählt
+        waiting += [
+            b
+            for b in found
+            if b.target not in known and _is_news(store, _bypass_finding(device, b), b)
+        ]
+    if not waiting:
+        return {}
+    rows = [
+        [b.program, b.kind, b.remote, b.port, b.protocol, b.is_new, b.at.isoformat()]
+        for b in waiting
+    ]
+    return {"seen": seen.isoformat(), "rows": rows}
+
+
+def _waiting(saved: dict[str, Any]) -> tuple[list[Bypass], datetime | None]:
+    state = saved.get("bypass") or {}
+    try:
+        rows = [Bypass(*row[:-1], datetime.fromisoformat(row[-1])) for row in state["rows"]]
+        return rows, datetime.fromisoformat(state["seen"])
+    except (KeyError, TypeError, ValueError):
+        return [], None
+
+
+def _bypass_finding(device: Device, b: Bypass) -> Finding:
+    program, kind, remote, port = b.program, b.kind, b.remote, b.port
+    return Finding(
         rule="agent_dns_bypass",
         severity=Severity.MEDIUM,
         title=_(
@@ -486,11 +561,32 @@ def _dns_bypass(
         key=f"{kind} {program}",
         details={"program": program, "kind": kind, "remote": remote, "port": str(port)},
     )
-    # Bestehende Verbindung nur beim ersten Mal melden; ein neues Ziel zählt (und öffnet
-    # einen erledigten Vorfall wieder), ein ignorierter Vorfall bleibt ignoriert.
-    if store.incident_by_fingerprint(finding.fingerprint) is not None and not is_new:
+
+
+def _is_news(store: Any, finding: Finding, b: Bypass) -> bool:
+    """Bestehende Verbindung nur beim ersten Mal melden; ein neues Ziel zählt und öffnet einen
+    erledigten Vorfall wieder, wenn es erst nach dem Erledigen auftauchte – auch zuerst in einem
+    Bericht ohne Beleg für das Heimnetz. Ein ignorierter Vorfall bleibt ignoriert."""
+    incident = store.incident_by_fingerprint(finding.fingerprint)
+    if incident is None or incident.status is not IncidentStatus.RESOLVED:
+        return incident is None or b.is_new
+    first = store.connection_first_seen(finding.device_mac, *b.target)
+    return first is not None and first > incident.updated_at
+
+
+def _dns_bypass(
+    store: Any,
+    service: IncidentService,
+    device: Device,
+    b: Bypass,
+    now: datetime,
+    result: ReportResult,
+) -> None:
+    """#82: Programm löst Namen an AdGuard vorbei auf. Ein Vorfall je Programm und Art."""
+    finding = _bypass_finding(device, b)
+    if not _is_news(store, finding, b):
         return
-    result.new_items.append(f"{_('DNS an AdGuard vorbei')}: {program} ({kind})")
+    result.new_items.append(f"{_('DNS an AdGuard vorbei')}: {b.program} ({b.kind})")
     _ingest(store, service, finding, now, result)
 
 

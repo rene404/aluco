@@ -18,7 +18,7 @@ As of: 2026-11-18
 - IoT device talks to other devices on the home network instead of only to the internet.
 - Device contacts a country or domain it has never contacted before.
 - Unusually high upload, especially at night.
-- Port scans on the home network; Suricata alarms with high severity.
+- Port scans on the home network; Suricata alarms with high severity (planned).
 - Laptop: new process listens on a port; new LaunchAgent/LaunchDaemon.
 - DNS queries to newly registered domains (< 14 days), severity medium – see [stage-0.md](stage-0.md#newly-registered-domains).
 

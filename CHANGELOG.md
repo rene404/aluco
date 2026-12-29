@@ -2,6 +2,29 @@
 
 Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions follow [SemVer](https://semver.org/).
 
+## [Unreleased]
+
+## [0.13.0] – 2026-12-29
+
+For installations with the laptop agent: fewer false "DNS past AdGuard" alerts, and an optional alarm for an agent that falls silent. For everyone, the weekly report also counts unclassified devices. The database schema does not change (v15).
+
+- **You do not have to do anything after the update.** The agent on the laptops has not changed since 0.12.1.
+- **The new alarm is off.** You can turn it on, but how it behaves with a sleeping Mac has not been measured yet.
+- **If you turned the alarm on and go back to 0.12.1**, also restore a backup from before you turned it on; it does not have to be from before the update (see "Going back to the previous version" in `docs/operations.md`). 0.12.1 does not know the new incidents: it shows them whatever the trust level of the device is, and they do not resolve themselves there.
+
+### Added
+- **Aluco can report when a laptop agent falls silent (off by default).** Turn it on with `ALUCO_AGENT_SILENT_HOURS=24` in `.env`. If a laptop is then in use at home but its agent has not reported for more than 24 hours, there is an incident "Laptop: agent not reporting" (medium). It resolves itself with the next report. If several laptops fall silent together, there is only one push alert; a laptop that stays silent after the others are back gets its own. It is off because the behavior of a sleeping Mac has not been measured yet; see "Agent not reporting" in `docs/laptop-agent.md`.
+- **The weekly report counts unclassified devices:** how many devices seen in the last 7 days have not been classified for more than 24 hours. There is no line if there are none. The overview in the dashboard shows the same line.
+
+### Changed
+- README and `docs/architecture.md` say that Suricata is planned; Aluco does not read its data yet.
+- **Incidents of a rule that this version does not know are locked.** They can only come from a newer version. Whatever the trust level, the incidents and their timeline entries are hidden in the dashboard and the MCP server, there are no push alerts and no AI assessment, and they are deleted together with the behavior data of a device. The "Rules" page and the weekly report still count them, without device or content.
+
+### Fixed
+- **No more "DNS past AdGuard" alerts right after a laptop leaves home** (only with `ALUCO_AGENT_TRAFFIC=true`). A laptop with the agent counted as at home for up to 2 hours after it had left, so another DNS server on the road became an incident. Aluco now reports a connection past AdGuard only if it can tell that the laptop was at home when it was measured. If the report comes from the laptop's home address, it is reported at once, now also right after a longer absence if the address is still the same. If it comes from another address, for example because a VPN is on at home as well or the laptop uses another network adapter than the one the agent was created for, it is reported later, usually after about 30 minutes, and not at all if the laptop sleeps or leaves before that and the connection does not come back, or if the adapter of the agent is switched off. See "At home or away" in `docs/laptop-agent.md`.
+- A new DNS destination that a laptop first used away from home now reopens a resolved "DNS past AdGuard" incident when it is used at home.
+- **Backup and update no longer stop while Aluco downloads the list of newly registered domains.** `scripts/backup.sh` packed this list as well and stopped with "file changed as we read it" if it changed at that moment. The list is no longer in the backup; Aluco downloads it again after a restore. The backup can still stop if a file of AdGuard Home or NetAlertX changes while it is packed. **The update to 0.13.0 itself still uses the old script:** if it stops with this message, your current version keeps running; wait a few minutes and start it again. You can delete the unfinished `.tar.gz.part` file in `backups/`.
+
 ## [0.12.1] – 2026-12-28
 
 For installations that use Disconnect with OPNsense: a second firewall rule, and more reliable changes to the quarantine alias. The database schema does not change (v15).
@@ -338,6 +361,7 @@ First version: software for **stage 0** (inventory + DNS log without rebuilding 
 - Dashboard without built-in HTTPS – a reverse proxy with TLS is recommended.
 - NetAlertX scan and continuous operation on the Raspberry Pi not yet tested.
 
+[0.13.0]: https://github.com/rene404/aluco/releases/tag/v0.13.0
 [0.12.1]: https://github.com/rene404/aluco/releases/tag/v0.12.1
 [0.12.0]: https://github.com/rene404/aluco/releases/tag/v0.12.0
 [0.11.0]: https://github.com/rene404/aluco/releases/tag/v0.11.0
