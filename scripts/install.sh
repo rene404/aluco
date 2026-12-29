@@ -90,9 +90,9 @@ if (( free_gb < 10 )); then warn "nur ${free_gb} GB frei – mindestens 10 GB em
 root_dev=$(findmnt -no SOURCE / 2>/dev/null || true)
 [[ "$root_dev" == *mmcblk* ]] && warn "System läuft von der SD-Karte – für Dauerbetrieb von SSD/NVMe booten (docs/raspberry-pi.md)"
 
-if docker ps --format '{{.Names}}' | grep -qx aluco-adguardhome; then
+if grep -qx aluco-adguardhome <<<"$(docker ps --format '{{.Names}}')"; then
   ok "AdGuard läuft bereits"
-elif command -v ss >/dev/null && ss -Hlnu 'sport = :53' | grep -q .; then
+elif command -v ss >/dev/null && [[ -n "$(ss -Hlnu 'sport = :53')" ]]; then
   die "Port 53 ist belegt ($(ss -Hlnup 'sport = :53' | awk '{print $4 ($6 ? " " $6 : "")}' | head -1)) – auf Ubuntu: DNSStubListener=no in /etc/systemd/resolved.conf, siehe docs/stage-0.md"
 else
   ok "Port 53 frei"

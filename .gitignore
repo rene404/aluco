@@ -229,3 +229,7 @@ private/
 /data/
 # Sicherungen von scripts/backup.sh: enthalten Passwörter, Tokens und den CA-Schlüssel
 /backups/
+# Bisheriger Stand und Zwischenablage von scripts/restore.sh: ebenso
+*.vor-restore-*
+/.env.neu-*
+.aluco-restore-*

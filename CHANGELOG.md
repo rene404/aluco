@@ -4,6 +4,20 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versio
 
 ## [Unreleased]
 
+### Changed
+- **`scripts/restore.sh` checks the backup before it stops the services.** It unpacks the archive next to the data folder first. If the archive is damaged, contains no Aluco database or invalid settings, or if there is not enough space, it stops there and everything keeps running. If something fails or you interrupt it later, it says where the previous data is and how to start the services again. An archive without an Aluco database is now refused. The previous `compose.override.yaml` is kept as well.
+- **`scripts/backup.sh` reports success only if the Aluco database is in the archive.** Before, it did so without any data if the data folder was a symbolic link; enter the target of the link as `ALUCO_DATA_DIR` instead. If there is no database in the data folder, for example because the drive is not mounted, the script names the folder (exit code 3), and `scripts/update.sh` stops before it changes anything. If Aluco has never run, you can update without a backup: `ALUCO_UPDATE_WITHOUT_BACKUP=1 scripts/update.sh`. **If your data folder is a link, your existing backups contain no data.**
+- Only one backup or restore runs at a time; a second one waits. Before, two at once could produce an archive without the database.
+- The backup and restore scripts refuse an `ALUCO_DATA_DIR` that Docker Compose reads differently than they do (quotes, `~`, `$` or a comment behind it), and stop if they cannot read `.env`.
+
+### Fixed
+- **After a restore, Aluco could not write to its database if `aluco` was not running during the backup** (stopped or restarting again and again). The dashboard worked, but every run failed. `restore.sh` now corrects the owner, also for existing archives. If you are affected now: `sudo chown 10001:10001 data/aluco/aluco.db`, then `docker compose restart aluco aluco-web`.
+- **Restoring with an absolute path in `ALUCO_DATA_DIR`** unpacked the data into the wrong folder, and Aluco started without data or not at all. Existing archives are complete and can be restored now.
+- **`ALUCO_DATA_DIR` with a slash at the end:** the restore stopped with all services down, and the backup contained the live database and the downloaded lists. Both now work as without the slash.
+- `restore.sh` also works if the current `.env` has an invalid value.
+- A backup that fails or is interrupted deletes its unfinished `.tar.gz.part` file, and Ctrl+C now stops it at once. Files from earlier versions stay; you can delete them.
+- `.env.vor-restore-*` and `data.vor-restore-*` contain passwords and are now in `.gitignore`.
+
 ## [0.13.0] – 2026-12-29
 
 For installations with the laptop agent: fewer false "DNS past AdGuard" alerts, and an optional alarm for an agent that falls silent. For everyone, the weekly report also counts unclassified devices. The database schema does not change (v15).
