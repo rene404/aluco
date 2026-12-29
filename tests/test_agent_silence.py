@@ -388,6 +388,37 @@ def test_after_closing_one_only_the_next_stands_for_the_rest(two: Store) -> None
     assert len(_pushed(two)) == 2
 
 
+def test_waiting_starts_again_after_another_incident_stood_for_the_laptop(two: Store) -> None:
+    """Erst ignoriert, dann steht der zweite für den dritten: Dessen Frist zählt ab neuem."""
+    _laptop(two, MAC_C)
+    _agent(two, MAC_C, report=T0 + timedelta(minutes=3))
+    everyone = (MAC_A, MAC_B, MAC_C)
+    _use(two, NOW, *everyone)
+    [first] = [i for i in _check(two) if i.device_mac in _pushed(two)]
+    IncidentService(two).transition(first.id or 0, S.IGNORED, at=NOW)
+    _run(two, NOW, 6, everyone)
+    pushed = _pushed(two)
+    [second] = pushed - {first.device_mac}
+    [third] = set(everyone) - pushed
+
+    back = NOW + 6 * HOUR
+    _run(two, back, 6, everyone, [(second, 0), (first.device_mac, 0), (third, 10)])
+    assert _pushed(two) == pushed
+
+
+def test_laptop_really_silent_is_still_pushed_after_waiting_again(two: Store) -> None:
+    _laptop(two, MAC_C)
+    _agent(two, MAC_C, report=T0 + timedelta(minutes=3))
+    everyone = (MAC_A, MAC_B, MAC_C)
+    _use(two, NOW, *everyone)
+    [first] = [i for i in _check(two) if i.device_mac in _pushed(two)]
+    IncidentService(two).transition(first.id or 0, S.IGNORED, at=NOW)
+    _run(two, NOW, 6, everyone)
+    [second] = _pushed(two) - {first.device_mac}
+    _run(two, NOW + 6 * HOUR, 6, everyone, [(second, 0)])
+    assert _pushed(two) == set(everyone)
+
+
 def test_held_back_laptop_already_looked_at_is_not_pushed(two: Store) -> None:
     _both_silent(two)
     [held] = [i for i in _all(two) if i.device_mac not in _pushed(two)]

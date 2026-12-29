@@ -87,6 +87,9 @@ def check(store: Store, now: datetime, limit: timedelta | None) -> SilenceResult
 
     for incident, began in held:
         if any(same_failure(began, other) for other in leading):
+            if incident.details[HELD] != "true":  # die Wartezeit beginnt später von vorn
+                details = incident.details | {HELD: "true"}
+                store.save_incident(replace(incident, details=details))
             continue
         if _release(store, incident, now):
             leading.append(began)
