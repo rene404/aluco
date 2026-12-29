@@ -10,7 +10,7 @@ For installations with the laptop agent: fewer false "DNS past AdGuard" alerts, 
 
 - **You do not have to do anything after the update.** The agent on the laptops has not changed since 0.12.1.
 - **The new alarm is off.** You can turn it on, but how it behaves with a sleeping Mac has not been measured yet.
-- **If you turned the alarm on and go back to 0.12.1**, also restore the backup from before the update (see "Going back to the previous version" in `docs/operations.md`): 0.12.1 does not know the new incidents and shows them whatever the trust level of the device is.
+- **If you turned the alarm on and go back to 0.12.1**, also restore a backup from before you turned it on; it does not have to be from before the update (see "Going back to the previous version" in `docs/operations.md`). 0.12.1 does not know the new incidents: it shows them whatever the trust level of the device is, and they do not resolve themselves there.
 
 ### Added
 - **Aluco can report when a laptop agent falls silent (off by default).** Turn it on with `ALUCO_AGENT_SILENT_HOURS=24` in `.env`. If a laptop is then in use at home but its agent has not reported for more than 24 hours, there is an incident "Laptop: agent not reporting" (medium). It resolves itself with the next report. If several laptops fall silent together, there is only one push alert; a laptop that stays silent after the others are back gets its own. It is off because the behavior of a sleeping Mac has not been measured yet; see "Agent not reporting" in `docs/laptop-agent.md`.
