@@ -11,7 +11,15 @@ from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from aluco.i18n import _, fmt_dec, fmt_int, ngettext
-from aluco.model import OPEN_STATUSES, BlockState, EventKind, HistoryKind, IncidentStatus, Severity
+from aluco.model import (
+    OPEN_STATUSES,
+    BlockState,
+    EventKind,
+    HistoryKind,
+    IncidentStatus,
+    Severity,
+    TrustLevel,
+)
 from aluco.store import Store
 
 WEEK = timedelta(days=7)
@@ -25,6 +33,7 @@ _SEVERITY_DE = {
     Severity.INFO: "Info",
 }
 REPORT_CURSOR = "report:last_sent"
+UNCLASSIFIED_AFTER = timedelta(hours=24)  # so lange ist Zeit zum Einstufen
 OUTAGE_MIN = timedelta(minutes=30)  # kürzere Ausfälle einer Datenquelle zählen nicht
 
 
@@ -75,6 +84,7 @@ class WeeklyReport:
     laptops: int = 0
     laptops_reporting: int = 0
     posture_open: int = 0
+    unclassified: int = 0  # in der Woche gesehen, seit über 24 Stunden nicht eingestuft
     outages: list[str] = field(default_factory=list)  # Datenquellen, ≥ 30 Min. ausgefallen
 
     @property
@@ -139,6 +149,14 @@ class WeeklyReport:
         if decided:
             out.append(_("Entschieden: {list}", list=", ".join(decided)))
         out.append(_("Offen: {n}", n=self.open_now) if self.open_now else _("Nichts offen"))
+        if self.unclassified:
+            out.append(
+                ngettext(
+                    "{n} Gerät seit über 24 Stunden nicht eingestuft",
+                    "{n} Geräte seit über 24 Stunden nicht eingestuft",
+                    self.unclassified,
+                )
+            )
         if self.blocked_devices:
             out.append(_("Neue IPv4-Verbindungen gesperrt: {n} Gerät(e)", n=self.blocked_devices))
         out.append(
@@ -189,6 +207,12 @@ def build_report(store: Store, end: datetime) -> WeeklyReport:
         if hour < end:
             r.dns_total += total
             r.dns_blocked += blocked
+    r.unclassified = sum(
+        d.trust is TrustLevel.UNKNOWN
+        and d.last_seen >= start
+        and end - d.first_seen > UNCLASSIFIED_AFTER
+        for d in store.devices()
+    )
     agents = store.agents()
     r.laptops = len(agents)
     for a in agents.values():

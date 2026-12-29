@@ -230,6 +230,12 @@ EN: dict[str, str] = {
     "0 Auffälligkeiten": "0 findings",
     "{n} Datenquelle gestört": "{n} data source failing",
     "{n} Datenquellen gestört": "{n} data sources failing",
+    "{n} Gerät seit über 24 Stunden nicht eingestuft": (
+        "{n} device not classified for more than 24 hours"
+    ),
+    "{n} Geräte seit über 24 Stunden nicht eingestuft": (
+        "{n} devices not classified for more than 24 hours"
+    ),
     "{n} neues Gerät": "{n} new device",
     "{n} neue Geräte": "{n} new devices",
     "{n} neuer Vorfall ({detail})": "{n} new incident ({detail})",
