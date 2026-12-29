@@ -58,6 +58,7 @@ SHOWN: dict[str, set[TrustLevel]] = {
     "agent_posture": {KNOWN},
     "agent_upload": {KNOWN},
     "agent_dns_bypass": {KNOWN},
+    "agent_silent": {KNOWN},
 }
 ASSESSED = {rule: shown & {KNOWN, IOT} for rule, shown in SHOWN.items()}
 CASES = [
@@ -344,7 +345,7 @@ def test_run_continues_after_reclassification(store: Store, trust: TrustLevel) -
 
 def test_incident_deleted_during_assessment(store: Store) -> None:
     incident_id = _setup(store, "bad_domain")["bad_domain"]
-    assessor = Interrupted(lambda: store.delete_incidents(MAC_A, frozenset({"bad_domain"})))
+    assessor = Interrupted(lambda: store.delete_behaviour_incidents(MAC_A))
     assert assess_incident(store, assessor, incident_id, T0 + MINUTE) is None
 
 

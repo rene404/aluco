@@ -7,7 +7,7 @@
 
 Monitoring for home networks and laptops: device inventory, detection of unusual activity, an incident log and one-click blocking of a device's new IPv4 connections, with AI pre-assessment and MCP access.
 
-Aluco does not replace proven tools, it builds on them: OPNsense, AdGuard Home, NetAlertX and Suricata provide the data, Aluco brings it together and turns it into a workflow of *incident → assess → act*.
+Aluco does not replace proven tools, it builds on them: OPNsense, AdGuard Home and NetAlertX provide the data (Suricata is planned), Aluco brings it together and turns it into a workflow of *incident → assess → act*.
 
 **Status:** v0.12.1 – software for stages 0 and 1 complete (dashboard, AI pre-assessment with Claude – directly or via OpenRouter – or local Ollama, MCP, laptop agent, disconnect via OPNsense, newly registered domains, rule quality, weekly report, English and German); deployment on the Raspberry Pi is pending. Changes: [CHANGELOG.md](CHANGELOG.md).
 

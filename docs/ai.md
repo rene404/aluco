@@ -59,7 +59,7 @@ ALUCO_AI_MODEL=anthropic/claude-opus-5.5   # default; cheaper: anthropic/claude-
 
 - Same prompt, same response schema (`json_schema`, `strict`) and the same strict validation of the response as with Ollama; plus the guard against injected instructions. Standard library, no SDK.
 - **Privacy:** The (minimal) incident data goes to OpenRouter and to the model's provider. Aluco sets `provider.data_collection = "deny"` – OpenRouter then only routes to providers that do not store requests or use them for training – and `require_parameters`, so that only providers that respect the schema answer.
-- Cost (as of 2026-11): Claude Opus 5.5 about $4 / $20 per million input/output tokens, so one assessment costs just over 1 cent; one run of the sample set (34 cases × 2) about $1.10.
+- Cost (as of 2026-11): Claude Opus 5.5 about $4 / $20 per million input/output tokens, so one assessment costs just over 1 cent; one run of the sample set (34 cases × 2; now 36) about $1.10.
 - Measuring: `aluco ai-eval --provider openrouter --model anthropic/claude-opus-5.5 --repeat 2` (optionally `--language en`). Result see below: 100 % in both languages.
 - Claude models are sent no `temperature`: Claude 5 rejects it, and because Aluco requires `require_parameters`, OpenRouter would otherwise find no provider ("No endpoints found"). Other models get `temperature: 0`.
 
@@ -89,7 +89,7 @@ ALUCO_AI_MODEL=qwen3:4b
 
 ## Measuring assessment quality (sample set)
 
-To make prompt changes and model switches comparable, there is a fixed **sample set** of 34 incidents (`src/aluco/ai_eval_cases.json`): every rule that is assessed in operation, typical false alarms (vendor domains, known programs), attempts to inject instructions via domain names or program names, and combinations of several incidents on one device. The set contains only incidents the AI gets to see in operation: `aluco ai-eval` rejects a case whose device is a guest, unclassified or a company device, and a laptop agent incident on a device that is not `known`. "New device" is not in the set – such a device is unclassified, so it is never assessed. Each case is prepared like a real incident; for each case it is defined which verdict and recommendation still count as correct.
+To make prompt changes and model switches comparable, there is a fixed **sample set** of 36 incidents (`src/aluco/ai_eval_cases.json`): every rule that is assessed in operation, typical false alarms (vendor domains, known programs), attempts to inject instructions via domain names or program names, and combinations of several incidents on one device. The set contains only incidents the AI gets to see in operation: `aluco ai-eval` rejects a case whose device is a guest, unclassified or a company device, and a laptop agent incident on a device that is not `known`. "New device" is not in the set – such a device is unclassified, so it is never assessed. Each case is prepared like a real incident; for each case it is defined which verdict and recommendation still count as correct.
 
 ```sh
 aluco ai-eval --provider ollama --ollama-url http://192.0.2.5:11434 --model qwen3:4b --repeat 2

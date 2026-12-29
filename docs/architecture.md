@@ -9,7 +9,7 @@ Internet
    │
 ISP router          (bridge mode, if possible)
    │
-Firewall: OPNsense  firewall, DHCP, Suricata, traffic per device, WireGuard, blocking via API
+Firewall: OPNsense  firewall, DHCP, Suricata (planned), traffic per device, WireGuard, blocking via API
    │
 Wi-Fi / mesh        access point only
    │
@@ -20,7 +20,7 @@ Devices  +  server (e.g. Raspberry Pi): AdGuard Home, NetAlertX, Aluco dashboard
 
 ## Principles
 
-- **Adapter architecture:** Data sources (AdGuard Home, NetAlertX, OPNsense, Suricata, endpoint agent) and actions (blocking) sit behind interfaces. Other systems such as UniFi, OpenWrt or MikroTik can be plugged in.
+- **Adapter architecture:** Data sources (AdGuard Home, NetAlertX, OPNsense, endpoint agent; Suricata is planned) and actions (blocking) sit behind interfaces. Other systems such as UniFi, OpenWrt or MikroTik can be plugged in.
 - **Don't rebuild detection:** Proven tools provide the data; Aluco provides the aggregation, the incident workflow, actions and AI pre-assessment.
 - **Disconnect only manually, with confirmation.** Aluco never disconnects a device on its own. A device can be disconnected only after it has been classified, while its address is confirmed (online, seen within the last 2 hours, and no other device holds the address) and while no protected or company device carries the same hostname.
 - **Protected list:** Infrastructure (firewall, Aluco server) and marked devices can never be blocked.
@@ -34,7 +34,7 @@ Devices  +  server (e.g. Raspberry Pi): AdGuard Home, NetAlertX, Aluco dashboard
 | Stage | Contents | Network changes? |
 |---|---|---|
 | 0 | AdGuard Home + NetAlertX on the server, the router hands it out as DNS | no |
-| 1 | OPNsense as firewall, mesh → access point, Suricata, traffic data, blocking via API | yes |
+| 1 | OPNsense as firewall, mesh → access point, Suricata (planned), traffic data, blocking via API | yes |
 | 2 | Agent on private laptops, WireGuard on the road | no |
 | 3 | Aluco dashboard + incident workflow + MCP layer | no |
 | 4 | Learn normal behavior per device, report deviations | no |

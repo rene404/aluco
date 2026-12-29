@@ -12,12 +12,37 @@ Every 10 minutes, the agent runs fixed, **read-only** [osquery](https://osquery.
 | Firewall, FileVault, Gatekeeper, SIP | a basic security setting is off – resolved automatically as soon as it is back on | medium/high |
 | Data volume per program (opt-in, see below) | a program uploads more than `ALUCO_AGENT_UPLOAD_MB` within one hour | medium |
 | DNS past AdGuard (opt-in, see below) | at home, a program resolves names without AdGuard | medium |
+| Agent not reporting (off by default, see below) | the laptop is in use at home, but its agent has not reported for more than `ALUCO_AGENT_SILENT_HOURS` hours – resolved automatically with the next report | medium |
 
 The **first report only learns** (everything present counts as known) – separately for open ports, autostart entries and logins: each kind is learned with the first report that contains at least one entry of it. Empty or partial reports (e.g. osquery without permissions yet) therefore do not end the learning for the other kinds. Only for a kind that stays empty for good is its very first entry learned without a report.
 
 Entries are deleted after the retention period (`ALUCO_RETENTION_DAYS`) only if a later report no longer contained them. A laptop that is away for a long time keeps what Aluco knows about it; when it comes back, only what is really new is reported.
 
 In the dashboard, the device detail shows a **Laptop** section.
+
+### Agent not reporting
+
+If someone or something switches the agent off, Aluco just sees nothing more. An alarm for this is available, but **off by default**, because it has not been tested with a sleeping laptop yet.
+
+To turn it on, set `ALUCO_AGENT_SILENT_HOURS=24` in `.env` (allowed: 1 to 720 hours) and run `docker compose up -d aluco`. `0` turns it off again: there are no new incidents and alerts, and an incident that is already open stays until the agent reports again, is removed, or you close the incident.
+
+With the alarm on, Aluco reports "Laptop: agent not reporting" (medium) if all of this is true:
+
+- The last report, or setting up the agent if that was later, is more than `ALUCO_AGENT_SILENT_HOURS` hours ago.
+- The laptop is `known` and online, and its address is confirmed.
+- The laptop itself sent at least 30 DNS queries through AdGuard in each of the last 3 full hours. A laptop that is off or away therefore does not trigger it.
+
+**Often it is harmless:** the dashboard was not reachable, the certificate or the address of the server has changed, or the agent was removed. The log on the Mac shows the reason: `/var/log/aluco-agent.log`.
+
+- **Several laptops at once** usually means that the reports do not arrive. If their last reports are at most one hour apart, each laptop gets its own incident, but there is only one push alert. If a laptop is still silent although reports arrive again, or if the incident with the alert is closed, Aluco sends an alert for it as well – after the laptop has been in use for another full hour, so that laptops that come back one by one do not cause extra alerts. A laptop that was away before the failure and comes back during it gets its own alert.
+- **It resolves itself** on the next run after the next report, and when you remove the agent (`aluco agent remove <device>`) or set it up again.
+- **"Ignore" applies only to this silence.** If the agent reports again and falls silent later, that is a new incident. An ignored incident is deleted after the retention period (`ALUCO_RETENTION_DAYS`, default 30 days); if the laptop is still silent then, Aluco reports it again.
+
+Limits:
+
+- **How a sleeping Mac behaves has not been measured yet.** 30 queries and 3 hours are starting values. If a closed MacBook triggers the incident, please report it, and raise the hours or set `0`.
+- There is no incident for a laptop that does not query AdGuard, or whose queries Aluco cannot match to it (for example over IPv6).
+- Aluco sees only that reports are missing, not whether the content of a report is true.
 
 ### Fewer false alarms for open ports
 

@@ -109,6 +109,15 @@ def test_settings_that_were_not_passed_keep_their_default(silent: str) -> None:
     assert dashboard == WebConfig.from_env(DASHBOARD)
 
 
+def test_silent_agent_alarm_is_off_by_default_everywhere() -> None:
+    assert _environment("aluco")["ALUCO_AGENT_SILENT_HOURS"] == "${ALUCO_AGENT_SILENT_HOURS:-0}"
+    template = (ROOT / ".env.example").read_text(encoding="utf-8")
+    assert re.findall(r"^ALUCO_AGENT_SILENT_HOURS=(.*)$", template, re.MULTILINE) == ["0"]
+    for value in ("", "0"):
+        cfg = Config.from_env(RUNNER | {"ALUCO_AGENT_SILENT_HOURS": value})
+        assert cfg == Config.from_env(RUNNER) and cfg.agent_silent_hours == 0
+
+
 def test_excluded_networks_reach_the_runner_unchanged() -> None:
     assert _environment("aluco")["ALUCO_EXCLUDE_NETS"] == "${ALUCO_EXCLUDE_NETS:-}"
 

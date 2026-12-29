@@ -45,6 +45,7 @@ def test_secrets_not_in_repr() -> None:
         (BASE | {"ALUCO_INTERVAL_SECONDS": "5"}, "mindestens 30"),
         (BASE | {"ALUCO_NOTIFY_MIN_SEVERITY": "egal"}, "eines von"),
         (BASE | {"ALUCO_EXCLUDE_NETS": "192.0.2.0/24, firma"}, "kein Netz"),
+        (BASE | {"ALUCO_AGENT_SILENT_HOURS": "721"}, "0 \\(aus\\) oder 1 bis 720"),
         (BASE | {"ALUCO_DNS_SILENT_HOURS": "1"}, "0 \\(aus\\) oder 2 bis 168"),
         (BASE | {"ALUCO_DNS_SILENT_HOURS": "200"}, "0 \\(aus\\) oder 2 bis 168"),
     ],
@@ -52,6 +53,14 @@ def test_secrets_not_in_repr() -> None:
 def test_invalid_config(env: dict[str, str], message: str) -> None:
     with pytest.raises(ConfigError, match=message):
         Config.from_env(env)
+
+
+def test_agent_silent_hours() -> None:
+    # Aus, bis jemand den Alarm bewusst einschaltet.
+    assert Config().agent_silent_hours == Config.from_env(BASE).agent_silent_hours == 0
+    for raw in ("0", "1", "24", "720"):
+        cfg = Config.from_env(BASE | {"ALUCO_AGENT_SILENT_HOURS": raw})
+        assert cfg.agent_silent_hours == int(raw)
 
 
 def test_dns_silent_hours() -> None:

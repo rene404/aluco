@@ -13,6 +13,8 @@ from typing import Any
 from aluco.ai import Assessment
 from aluco.model import (
     BEHAVIOUR_RULES,
+    HARMLESS_RULES,
+    RULE_HOLDS_BEHAVIOUR,
     AiState,
     BlockOrigin,
     BlockState,
@@ -326,13 +328,13 @@ def _sql_list(values: Iterable[str]) -> str:
     return ",".join(f"'{v}'" for v in sorted(values)) or "NULL"
 
 
-_BEHAVIOUR_LIST = _sql_list(BEHAVIOUR_RULES)
+_HOLDS_BEHAVIOUR = f"incidents.rule NOT IN ({_sql_list(HARMLESS_RULES)})"  # auch unbekannte Regeln
 _RELEASED = " OR ".join(
     f"(d.trust = '{trust.value}' AND incidents.rule IN ({_sql_list(rules)}))"
     for trust, rules in RELEASED_RULES.items()
     if rules
 )
-_VISIBLE = f"""(incidents.rule NOT IN ({_BEHAVIOUR_LIST}) OR EXISTS (
+_VISIBLE = f"""(NOT {_HOLDS_BEHAVIOUR} OR EXISTS (
     SELECT 1 FROM devices d WHERE d.mac = incidents.device_mac AND ({_RELEASED})
 ))"""  # noqa: S608
 # KI-Bewertungen nur zu sichtbaren Vorfällen, und nur solange das Gerät für die KI freigegeben
@@ -344,30 +346,38 @@ _VISIBLE_ASSESSMENT = f"""incident_id IN (
 # Auswertungen über alle Geräte (aktivste Geräte, meistblockierte Domains): nur Daten von
 # Geräten, deren DNS-Daten freigegeben sind – gespeicherte Altdaten anderer bleiben außen vor.
 _DNS_RELEASED = f"mac IN (SELECT mac FROM devices WHERE trust IN ({_sql_list(DNS_TRUST)}))"  # noqa: S608
-# Chronik: Vorfall-Ereignisse nennen z. B. angefragte Domains, speichern aber keine Regel. Bei
-# Geräten, für die nicht jede Regel freigegeben ist, bleibt nur sichtbar, was zu einem
-# sichtbaren und zu keinem ausgeblendeten Vorfall passt, dazu Meldungen zur Firewallsperre.
+# Chronik: Vorfall-Ereignisse nennen z. B. angefragte Domains, speichern aber keine Regel.
+# Verborgen ist, was zu einem ausgeblendeten Vorfall passt. Bei Geräten, für die nicht jede Regel
+# freigegeben ist, muss es außerdem zu einem sichtbaren passen. Meldungen zur Firewallsperre
+# bleiben immer. Ein Gerät, für das jede Regel freigegeben ist, kann nur Vorfälle unbekannter
+# Regeln verbergen. Gibt es davon keinen (der Normalfall), entfällt der Vergleich der Titel.
 # "disconnected" tragen zwei Ereignisse: der Statuswechsel des Vorfalls (Detail leer oder
 # Notiz) und die Meldung zur Sperre, erkennbar an der Adresse im Detail ("IP …").
 _RESTRICTED = _sql_list(t for t, rules in RELEASED_RULES.items() if rules != BEHAVIOUR_RULES)
+_ALL_RELEASED = _sql_list(t for t, rules in RELEASED_RULES.items() if rules == BEHAVIOUR_RULES)
+_UNKNOWN_RULE = f"incidents.rule NOT IN ({_sql_list(RULE_HOLDS_BEHAVIOUR)})"
 _EVENT_INCIDENT = """EXISTS (
     SELECT 1 FROM incidents
-    WHERE incidents.device_mac = events.device_mac
+    WHERE incidents.device_mac IS events.device_mac
       AND incidents.title != ''
       AND instr(events.title, incidents.title) > 0
       AND {condition}
 )"""
 _HIDE_BEHAVIOUR_EVENTS = f"""NOT (
     kind IN ('incident', 'incident_status')
-    AND device_mac IS NOT NULL
-    AND device_mac IN (SELECT mac FROM devices WHERE trust IN ({_RESTRICTED}))
     AND tag NOT IN ('released', 'block_missing', 'block_protected', 'block_released',
                     'block_conflict', 'release_failed', 'disconnect_undone',
                     'disconnect_unfinished', 'follow_failed', 'move_unfinished',
                     'block_excluded', 'block_renewed')
     AND NOT (tag = 'disconnected' AND detail LIKE 'IP %')
-    AND ({_EVENT_INCIDENT.format(condition="NOT " + _VISIBLE)}
-         OR NOT {_EVENT_INCIDENT.format(condition=_VISIBLE)})
+    AND ((EXISTS (SELECT 1 FROM incidents WHERE {_UNKNOWN_RULE})
+          AND {_EVENT_INCIDENT.format(condition=_UNKNOWN_RULE)})
+         OR ((device_mac IS NULL
+              OR device_mac NOT IN (SELECT mac FROM devices WHERE trust IN ({_ALL_RELEASED})))
+             AND {_EVENT_INCIDENT.format(condition="NOT " + _VISIBLE)})
+         OR (device_mac IS NOT NULL
+             AND device_mac IN (SELECT mac FROM devices WHERE trust IN ({_RESTRICTED}))
+             AND NOT {_EVENT_INCIDENT.format(condition=_VISIBLE)}))
 )"""  # noqa: S608
 
 
@@ -778,16 +788,12 @@ class Store:
         ).fetchall()
         return [(_incident(r), int(r["ai_attempts"])) for r in rows]
 
-    def delete_incidents(self, device_mac: str, rules: frozenset[str]) -> int:
-        """Vorfälle eines Geräts zu bestimmten Regeln löschen (z. B. bei Firmengeräten)."""
-        if not rules:
-            return 0
-        placeholders = ",".join("?" * len(rules))  # nur Platzhalter, Werte als Parameter
-        cur = self._db.execute(
-            f"DELETE FROM incidents WHERE device_mac = ? AND rule IN ({placeholders})",  # noqa: S608
-            (device_mac, *sorted(rules)),
-        )
-        return cur.rowcount
+    def delete_behaviour_incidents(self, device_mac: str) -> int:
+        """Alle Vorfälle eines Geräts löschen, die nicht ausdrücklich harmlos sind."""
+        return self._db.execute(
+            f"DELETE FROM incidents WHERE device_mac = ? AND {_HOLDS_BEHAVIOUR}",  # noqa: S608
+            (device_mac,),
+        ).rowcount
 
     def purge_closed_incidents(self, older_than: datetime) -> int:
         """Ignorierte/erledigte Vorfälle löschen, die seit ``older_than`` unverändert sind.
@@ -941,16 +947,15 @@ class Store:
     def behaviour_data(self, mac: str) -> tuple[int, int, bool]:
         """Gespeicherte Verhaltensdaten eines Geräts, auch ausgeblendete.
 
-        ``(Domains, Vorfälle zu Verhaltensregeln, sonstiges)`` – sonstiges heißt
+        ``(Domains, Vorfälle zu Verhalten oder unbekannten Regeln, sonstiges)`` – sonstiges heißt
         DNS-Statistik oder Agentendaten.
         """
         domains = self._db.execute(
             "SELECT COUNT(*) FROM device_domains WHERE mac = ?", (mac,)
         ).fetchone()[0]
-        placeholders = ",".join("?" * len(BEHAVIOUR_RULES))
         incidents = self._db.execute(
-            f"SELECT COUNT(*) FROM incidents WHERE device_mac = ? AND rule IN ({placeholders})",  # noqa: S608
-            (mac, *sorted(BEHAVIOUR_RULES)),
+            f"SELECT COUNT(*) FROM incidents WHERE device_mac = ? AND {_HOLDS_BEHAVIOUR}",  # noqa: S608
+            (mac,),
         ).fetchone()[0]
         other = any(
             self._db.execute(

@@ -32,6 +32,7 @@ TRANSLATED_MODULES = (
     "dns_silence.py",
     "quarantine.py",
     "agent.py",
+    "agent_silence.py",
     "notify.py",
     "ai.py",
     "policy.py",
