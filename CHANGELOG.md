@@ -9,6 +9,7 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versio
 - **The weekly report counts unclassified devices:** how many devices seen in the last 7 days have not been classified for more than 24 hours. There is no line if there are none. The overview in the dashboard shows the same line.
 
 ### Changed
+- README and `docs/architecture.md` say that Suricata is planned; Aluco does not read its data yet.
 - **Incidents of a rule that this version does not know are locked.** They can only come from a newer version. They no longer appear in the dashboard, in push alerts or in the AI assessment, whatever the trust level, and are deleted together with the behavior data of a device.
 
 ## [0.12.1] – 2026-12-28
