@@ -398,6 +398,34 @@ def explain(incident: Incident) -> list[str]:
                 "Browser, VPN oder eigener DNS-Server – prüfen, ob das gewollt ist"
             )
         )
+    elif incident.rule == "agent_silent":
+        facts.append(
+            _(
+                "Der Laptop ist online und fragt laufend über AdGuard an, aber sein Agent hat seit "
+                "über {hours} Stunden nichts berichtet",
+                hours=d.get("silent_hours", "?"),
+            )
+        )
+        if d.get("several") == "true":
+            facts.append(
+                _(
+                    "Mehrere Laptops sind zur gleichen Zeit verstummt – wahrscheinlich kommen die "
+                    "Berichte nicht an. Dafür gibt es nur eine Push-Meldung"
+                )
+            )
+        facts.append(
+            _(
+                "Oft harmlos: Das Dashboard war nicht erreichbar, oder Zertifikat oder Adresse des "
+                "Servers haben sich geändert. Auf dem Mac steht der Grund in "
+                "/var/log/aluco-agent.log"
+            )
+        )
+        facts.append(
+            _(
+                "Sonst prüfen, ob jemand oder etwas den Agent abgeschaltet hat. Erledigt sich von "
+                "selbst mit dem nächsten Bericht oder wenn der Agent in Aluco entfernt wird"
+            )
+        )
     elif incident.rule == "dns_silent":
         facts.append(
             _(

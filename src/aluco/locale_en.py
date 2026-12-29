@@ -151,6 +151,30 @@ EN: dict[str, str] = {
     "Erledigt sich von selbst, sobald das Gerät wieder über AdGuard anfragt": (
         "Resolves itself as soon as the device queries through AdGuard again"
     ),
+    "Laptop: Agent meldet sich nicht": "Laptop: agent not reporting",
+    "{label}: Agent meldet sich seit über {hours} Stunden nicht": (
+        "{label}: agent has not reported for more than {hours} hours"
+    ),
+    ", {n} weiterer ebenso": ", nor has {n} other",
+    ", {n} weitere ebenso": ", nor have {n} others",
+    "Kein Agent mehr eingerichtet": "Agent no longer set up",
+    "Agent ist wieder da": "Agent is back",
+    "Der Laptop ist online und fragt laufend über AdGuard an, aber sein Agent hat seit über {hours} Stunden nichts berichtet": (
+        "The laptop is online and keeps querying AdGuard, but its agent has not reported "
+        "anything for more than {hours} hours"
+    ),
+    "Mehrere Laptops sind zur gleichen Zeit verstummt – wahrscheinlich kommen die Berichte nicht an. Dafür gibt es nur eine Push-Meldung": (
+        "Several laptops went silent at the same time – the reports probably do not arrive. "
+        "There is only one push alert for this"
+    ),
+    "Oft harmlos: Das Dashboard war nicht erreichbar, oder Zertifikat oder Adresse des Servers haben sich geändert. Auf dem Mac steht der Grund in /var/log/aluco-agent.log": (
+        "Often harmless: the dashboard was not reachable, or the certificate or address of the "
+        "server has changed. On the Mac, the reason is in /var/log/aluco-agent.log"
+    ),
+    "Sonst prüfen, ob jemand oder etwas den Agent abgeschaltet hat. Erledigt sich von selbst mit dem nächsten Bericht oder wenn der Agent in Aluco entfernt wird": (
+        "Otherwise check whether someone or something has switched the agent off. Resolves "
+        "itself with the next report or when the agent is removed in Aluco"
+    ),
     "Laptop: Sicherheitsgrundlage aus": "Laptop: security setting off",
     # --- Übersicht ----------------------------------------------------------------------
     "Lagebild": "Status",

@@ -58,6 +58,7 @@ SHOWN: dict[str, set[TrustLevel]] = {
     "agent_posture": {KNOWN},
     "agent_upload": {KNOWN},
     "agent_dns_bypass": {KNOWN},
+    "agent_silent": {KNOWN},
 }
 ASSESSED = {rule: shown & {KNOWN, IOT} for rule, shown in SHOWN.items()}
 CASES = [

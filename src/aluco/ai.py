@@ -56,6 +56,13 @@ RULE_TEXT = {
         "hochgeladen als die eingestellte Grenze. Das kann ein Datenabfluss sein, ist aber oft "
         "harmlos (Cloud-Sicherung, Videoanruf, Datei-Upload)."
     ),
+    "agent_silent": (
+        "Ein privater Laptop ist zu Hause in Benutzung (online, laufend DNS-Anfragen), aber sein "
+        "Überwachungsprogramm (Laptop-Agent) schickt seit vielen Stunden keine Berichte mehr. "
+        "Schadsoftware schaltet solche Programme manchmal ab. Häufiger ist es harmlos: Der "
+        "Empfänger war nicht erreichbar, Zertifikat oder Adresse des Servers haben sich geändert, "
+        "oder der Agent wurde bei einem Update oder von Hand entfernt."
+    ),
     "new_domain": (
         "Ein IoT-Gerät (z. B. Fernseher, Steckdose) hat nach abgeschlossener Lernphase eine "
         "Domain angefragt, die es noch nie angefragt hat."
@@ -86,6 +93,7 @@ RULE_NAME = {
     "agent_login": "Laptop: Fern-Anmeldung",
     "agent_posture": "Laptop: Sicherheitsgrundlage aus",
     "agent_upload": "Laptop: viel Upload",
+    "agent_silent": "Laptop: Agent meldet sich nicht",
     "dns_silent": "Keine DNS-Anfragen mehr",
     "agent_dns_bypass": "Laptop: DNS an AdGuard vorbei",
 }
@@ -293,6 +301,9 @@ def build_context(
         ctx["programm"] = details.get("program")
         ctx["art"] = details.get("kind")
         ctx["port"] = details.get("port")  # Ziel-IP nie: keine Adressen an die KI
+    elif incident.rule == "agent_silent":
+        ctx["stunden_ohne_bericht"] = details.get("silent_hours")
+        ctx["mehrere_laptops_betroffen"] = details.get("several") == "true"
     elif incident.rule == "dns_silent":
         ctx["stunden_ohne_anfrage"] = details.get("silent_hours")
     elif incident.rule == "new_domain":

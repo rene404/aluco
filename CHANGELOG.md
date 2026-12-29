@@ -2,6 +2,14 @@
 
 Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions follow [SemVer](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+- **Aluco reports when a laptop agent falls silent.** If a laptop is in use at home but its agent has not reported for more than 24 hours, there is an incident "Laptop: agent not reporting" (medium). It resolves itself with the next report. If several laptops fall silent together, there is only one push alert. Change the time with `ALUCO_AGENT_SILENT_HOURS`, `0` turns it off. How a sleeping Mac behaves has not been measured yet; see "Agent not reporting" in `docs/laptop-agent.md`.
+
+### Changed
+- **Incidents of a rule that this version does not know are locked.** They can only come from a newer version. They no longer appear in the dashboard, in push alerts or in the AI assessment, whatever the trust level, and are deleted together with the behavior data of a device.
+
 ## [0.12.1] – 2026-12-28
 
 For installations that use Disconnect with OPNsense: a second firewall rule, and more reliable changes to the quarantine alias. The database schema does not change (v15).

@@ -113,6 +113,7 @@ RULE_HOLDS_BEHAVIOUR: dict[str, bool] = {
     "agent_login": True,
     "agent_posture": True,
     "agent_upload": True,
+    "agent_silent": True,  # verrät, dass ein Gerät benutzt wird
     "dns_silent": True,
     "agent_dns_bypass": True,  # verrät, ob und wann ein Gerät DNS nutzt
 }
