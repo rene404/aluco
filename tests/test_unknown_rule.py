@@ -94,6 +94,16 @@ def test_other_incidents_and_events_of_the_device_stay_visible(store: Store) -> 
     assert {e.title for e in store.events()} == {"Titel agent_port", "Schon gelöscht"}
 
 
+@pytest.mark.parametrize("mac", [MAC_A, None], ids=["mit-gerät", "ohne-gerät"])
+def test_known_but_not_released_rule_still_hides_its_event(store: Store, mac: str | None) -> None:
+    """Auch dann, wenn der Titel zugleich zu einem sichtbaren Vorfall passt."""
+    _save(store, TrustLevel.IOT, "new_device", mac=mac)
+    _save(store, TrustLevel.IOT, "agent_port", mac=mac)
+    store._db.execute("UPDATE incidents SET title = 'Titel'")
+    assert [i.rule for i in store.incidents()] == ["new_device"]
+    assert store.events() == []
+
+
 def _delete(store: Store, how: str) -> Any:
     if how == "firma":
         return set_trust(store, MAC_A, TrustLevel.COMPANY).incidents_deleted
