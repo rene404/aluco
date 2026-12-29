@@ -20,11 +20,19 @@ trap '[[ $? == 0 || -z "$hint" ]] || echo "update: abgebrochen. $hint" >&2' EXIT
 
 before=$(git describe --tags --always)
 profiles=()
-docker compose --profile https ps --services --status running 2>/dev/null | grep -qx caddy \
+grep -qx caddy <<<"$(docker compose --profile https ps --services --status running 2>/dev/null)" \
   && profiles=(--profile https)
 
 echo "1/5 Sicherung …"
-scripts/backup.sh
+code=0
+scripts/backup.sh || code=$?
+# 3: Aluco lief noch nie. Dann nicht abbrechen, sonst ließe sich ein Fehler, wegen dem es nicht
+# startet, nicht per Update beheben.
+if [[ $code == 3 ]]; then
+  echo "    Weiter ohne Sicherung: Es gibt noch keine Aluco-Daten."
+elif [[ $code != 0 ]]; then
+  exit "$code"
+fi
 
 echo "2/5 Neuen Stand holen ($TARGET) …"
 git fetch --tags --quiet origin

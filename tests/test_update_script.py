@@ -59,14 +59,14 @@ def _images() -> dict[str, str]:
 
 
 def _update(
-    tmp_path: Path, https: bool, fail: str = ""
+    tmp_path: Path, https: bool, fail: str = "", backup: int = 0
 ) -> tuple[subprocess.CompletedProcess[str], list[str]]:
     scripts, fakes = tmp_path / "scripts", tmp_path / "bin"
     scripts.mkdir()
     fakes.mkdir()
     shutil.copy(ROOT / "scripts" / "update.sh", scripts)
     for path, text in (
-        (scripts / "backup.sh", '#!/bin/sh\necho backup >>"$CALLS"\n'),
+        (scripts / "backup.sh", '#!/bin/sh\necho backup >>"$CALLS"\nexit ${BACKUP:-0}\n'),
         (fakes / "sleep", "#!/bin/sh\n"),
         (
             fakes / "git",
@@ -85,6 +85,7 @@ def _update(
         "HTTPS": "1" if https else "0",
         "SERVICES": "\n".join(services),
         "FAIL": fail,
+        "BACKUP": str(backup),
     }
     done = subprocess.run(  # noqa: S603 – eigenes Skript mit Attrappen
         [BASH, str(scripts / "update.sh")], env=env, capture_output=True, text=True, timeout=60
@@ -116,6 +117,17 @@ def test_update_makes_the_backup_first(tmp_path: Path) -> None:
     changing = ("git fetch", "git checkout", "git merge", " pull ", " build ", " up ")
     first = next(i for i, c in enumerate(calls) if any(word in c for word in changing))
     assert calls.count("backup") == 1 and calls.index("backup") < first
+
+
+def test_update_stops_when_the_backup_fails(tmp_path: Path) -> None:
+    done, calls = _update(tmp_path, https=True, backup=1)
+    assert done.returncode == 1
+    assert not any("git fetch" in c for c in calls)
+
+
+def test_update_goes_on_when_there_is_nothing_to_back_up_yet(tmp_path: Path) -> None:
+    done, _ = _update(tmp_path, https=True, backup=3)
+    assert done.returncode == 0 and "Weiter ohne Sicherung" in done.stdout
 
 
 def test_update_fails_when_the_dashboard_is_not_healthy(tmp_path: Path) -> None:

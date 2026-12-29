@@ -5,6 +5,8 @@
 # Die Aluco-Datenbank wird per SQLite-Online-Backup konsistent kopiert.
 # ACHTUNG: Das Archiv enthält Passwörter, Tokens und den privaten Schlüssel der
 # HTTPS-Zertifizierungsstelle – nur verschlüsselt außer Haus lagern.
+# Ohne Aluco-Datenbank gibt es keine Sicherung, denn restore.sh könnte sie nicht zurückspielen.
+# Rückgabewert 3: Aluco lief noch nie, es gibt noch keine Datenbank.
 # Täglich per cron, z. B.:  30 3 * * *  cd /opt/aluco && scripts/backup.sh >/dev/null
 set -euo pipefail
 
@@ -14,9 +16,12 @@ source scripts/lib.sh
 DATA_DIR=$(data_dir .env)
 TARGET="${1:-./backups}"
 KEEP="${ALUCO_BACKUP_KEEP:-7}"
-STAMP=$(date +%Y%m%d-%H%M%S)
-ARCHIVE="$TARGET/aluco-$STAMP.tar.gz"
 
+if [[ -L "$DATA_DIR" ]]; then
+  echo "backup: Der Datenordner $DATA_DIR ist ein symbolischer Link; gesichert würde nur der Link." >&2
+  echo "  Das Ziel als ALUCO_DATA_DIR in .env eintragen: $(cd "$DATA_DIR" && pwd -P)" >&2
+  exit 1
+fi
 [[ -d "$DATA_DIR" ]] || { echo "backup: Datenordner $DATA_DIR fehlt" >&2; exit 1; }
 [[ "$KEEP" =~ ^[0-9]+$ && "$KEEP" -ge 1 ]] || { echo "backup: ALUCO_BACKUP_KEEP ungültig" >&2; exit 1; }
 mkdir -p "$TARGET"
@@ -43,19 +48,44 @@ if os.getuid() == 0:
     os.chown(target, db.stat().st_uid, db.stat().st_gid)
 '
 SNAPSHOT="$DATA_DIR/aluco/backup-snapshot.db"
+lock_installation
+STAMP=$(date +%Y%m%d-%H%M%S)
+ARCHIVE="$TARGET/aluco-$STAMP.tar.gz"
 snapshot_made=0
 cleanup() {
+  local code=$?
+  trap '' INT TERM HUP
+  [[ $code == 0 ]] || echo "backup: abgebrochen, keine neue Sicherung." >&2 || true
   rm -f -- "$ARCHIVE.part" # nach einem Abbruch; enthält Zugangsdaten
-  [[ $snapshot_made == 0 ]] || as_root_in_container "$DATA_DIR" rm -f "$(abspath "$SNAPSHOT")"
+  [[ $snapshot_made == 0 ]] || undisturbed as_root_in_container "$DATA_DIR" rm -f "$(abspath "$SNAPSHOT")"
 }
 trap cleanup EXIT
-if as_root_in_container "$DATA_DIR" test -f "$(abspath "$DATA_DIR/aluco/aluco.db")"; then
-  snapshot_made=1
-  if docker compose ps --status running --services 2>/dev/null | grep -qx aluco; then
-    docker compose exec -T aluco python -c "$SNAPSHOT_PY" /data/aluco.db
-  else
-    as_root_in_container "$DATA_DIR" python -c "$SNAPSHOT_PY" "$(abspath "$DATA_DIR/aluco/aluco.db")"
-  fi
+exit_on_signals
+# Eine liegen gebliebene alte Kopie darf nicht als aktuelle Datenbank ins Archiv.
+# shellcheck disable=SC2016 # $1 expandiert die Shell im Container
+state=$(as_root_in_container "$DATA_DIR" sh -c '
+  if [ -L "$1" ]; then echo link; exit; fi
+  rm -f "$1/backup-snapshot.db"
+  if [ -f "$1/aluco.db" ]; then echo da; else echo fehlt; fi
+' backup "$(abspath "$DATA_DIR/aluco")")
+running=0
+grep -qx aluco <<<"$(docker compose ps --status running --services 2>/dev/null)" && running=1
+if [[ $state == link ]]; then
+  echo "backup: $DATA_DIR/aluco ist ein symbolischer Link; gesichert würde nur der Link." >&2
+  exit 1
+elif [[ $state != da && $running == 1 ]]; then
+  echo "backup: Aluco läuft, aber in $DATA_DIR/aluco ist keine Datenbank. Stimmt ALUCO_DATA_DIR?" >&2
+  exit 1
+elif [[ $state != da ]]; then
+  echo "backup: Es gibt noch keine Aluco-Datenbank in $DATA_DIR/aluco. Sie entsteht beim ersten" \
+    "Start: docker compose up -d aluco" >&2
+  exit 3
+fi
+snapshot_made=1
+if [[ $running == 1 ]]; then
+  docker compose exec -T aluco python -c "$SNAPSHOT_PY" /data/aluco.db
+else
+  as_root_in_container "$DATA_DIR" python -c "$SNAPSHOT_PY" "$(abspath "$DATA_DIR/aluco/aluco.db")"
 fi
 
 # 2) Archiv: live genutzte SQLite-Dateien von Aluco auslassen (stattdessen der Snapshot),
@@ -72,6 +102,11 @@ as_root_in_container "$DATA_DIR" tar -czf - \
   --exclude="$DATA_DIR/aluco/threatintel" \
   --exclude="$DATA_DIR/aluco/nrd" \
   "${files[@]}" >"$ARCHIVE.part"
+# Erst mit der Datenbank darin ist es eine Sicherung (liest das Archiv ganz, prüft es also auch).
+if [[ $(tar -tzf "$ARCHIVE.part" | grep -c '/aluco/backup-snapshot\.db$') != 1 ]]; then
+  echo "backup: Die Aluco-Datenbank ist nicht im Archiv gelandet." >&2
+  exit 1
+fi
 mv "$ARCHIVE.part" "$ARCHIVE"
 chmod 600 "$ARCHIVE"
 
