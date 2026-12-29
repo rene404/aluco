@@ -230,6 +230,14 @@ def test_two_silent_agents_in_one_run_are_one_message(two: Store) -> None:
     assert pushed.title.endswith("seit über 24 Stunden nicht, 1 weiterer ebenso")
 
 
+def test_laptop_that_is_no_longer_known_is_not_counted(two: Store) -> None:
+    # Der zuletzt verstummte wird zuerst gemeldet und zählt die anderen.
+    _laptop(two, MAC_A, trust=TrustLevel.IOT)
+    _dns(two, mac=MAC_B)
+    [incident] = _check(two)
+    assert incident.title.endswith("seit über 24 Stunden nicht")
+
+
 def test_second_agent_in_a_later_run_is_the_same_failure(two: Store) -> None:
     assert len(_check(two)) == 1
     later = NOW + 4 * HOUR
