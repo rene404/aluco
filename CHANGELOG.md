@@ -4,6 +4,18 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versio
 
 ## [Unreleased]
 
+### Changed
+- **`scripts/restore.sh` checks the backup before it stops the services.** It unpacks the archive next to the data folder first. If the archive is damaged, contains no Aluco database or invalid settings, or if there is not enough space, it stops there and everything keeps running. If something fails later, it says where the previous data is and how to start the services again. An archive without an Aluco database is now refused.
+- The backup and restore scripts refuse an `ALUCO_DATA_DIR` that Docker Compose reads differently than they do (quotes, `~` or a comment behind it).
+
+### Fixed
+- **After a restore, Aluco could not write to its database if `aluco` was not running during the backup** (stopped or restarting again and again). The dashboard worked, but every run failed. `restore.sh` now corrects the owner, also for existing archives. If you are affected now: `sudo chown 10001:10001 data/aluco/aluco.db`, then `docker compose restart aluco aluco-web`.
+- **Restoring with an absolute path in `ALUCO_DATA_DIR`** unpacked the data into the wrong folder, and Aluco started without data or not at all. Existing archives are complete and can be restored now.
+- **`ALUCO_DATA_DIR` with a slash at the end:** the restore stopped with all services down, and the backup contained the live database and the downloaded lists. Both now work as without the slash.
+- `restore.sh` also works if the current `.env` has an invalid value.
+- A backup that fails or is interrupted deletes its unfinished `.tar.gz.part` file, and Ctrl+C now stops it at once. Files from earlier versions stay; you can delete them.
+- `.env.vor-restore-*` and `data.vor-restore-*` contain passwords and are now in `.gitignore`.
+
 ## [0.13.0] – 2026-12-29
 
 For installations with the laptop agent: fewer false "DNS past AdGuard" alerts, and an optional alarm for an agent that falls silent. For everyone, the weekly report also counts unclassified devices. The database schema does not change (v15).
