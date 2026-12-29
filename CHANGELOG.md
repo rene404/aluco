@@ -12,6 +12,10 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versio
 - README and `docs/architecture.md` say that Suricata is planned; Aluco does not read its data yet.
 - **Incidents of a rule that this version does not know are locked.** They can only come from a newer version. Whatever the trust level, the incidents and their timeline entries are hidden in the dashboard and the MCP server, there are no push alerts and no AI assessment, and they are deleted together with the behavior data of a device. The "Rules" page and the weekly report still count them, without device or content.
 
+### Fixed
+- **No more "DNS past AdGuard" alerts right after a laptop leaves home** (only with `ALUCO_AGENT_TRAFFIC=true`). A laptop with the agent counted as at home for up to 2 hours after it had left, so another DNS server on the road became an incident. Aluco now reports a connection past AdGuard only if it can tell that the laptop was at home when it was measured. If the report comes from the laptop's home address, it is reported at once, now also right after a longer absence if the address is still the same. If it comes from another address, for example because a VPN is on at home as well or the laptop uses another network adapter than the one the agent was created for, it is reported later, usually after about 30 minutes, and not at all if the laptop sleeps or leaves before that and the connection does not come back, or if the adapter of the agent is switched off. See "At home or away" in `docs/laptop-agent.md`.
+- A new DNS destination that a laptop first used away from home now reopens a resolved "DNS past AdGuard" incident when it is used at home.
+
 ## [0.12.1] – 2026-12-28
 
 For installations that use Disconnect with OPNsense: a second firewall rule, and more reliable changes to the quarantine alias. The database schema does not change (v15).
